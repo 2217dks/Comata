@@ -27,12 +27,9 @@ export function useBoard() {
 export const LANGUAGES: { id: string; label: string; ext: string }[] = [
   { id: 'python', label: 'Python', ext: 'py' },
   { id: 'javascript', label: 'JavaScript', ext: 'js' },
-  { id: 'typescript', label: 'TypeScript', ext: 'ts' },
-  { id: 'java', label: 'Java', ext: 'java' },
   { id: 'c', label: 'C', ext: 'c' },
   { id: 'cpp', label: 'C++', ext: 'cpp' },
   { id: 'go', label: 'Go', ext: 'go' },
-  { id: 'rust', label: 'Rust', ext: 'rs' },
 ];
 
 export function extFor(lang: string) {

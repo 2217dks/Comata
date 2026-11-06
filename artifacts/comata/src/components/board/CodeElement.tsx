@@ -37,6 +37,9 @@ export const CodeElement = memo(function CodeElement({ el, interactive }: Props)
   const busy = runningId === el.id;
 
   let disabledReason: string | null = board.runBlockedReason;
+  if (!disabledReason && !LANGUAGES.some(l => l.id === language)) {
+    disabledReason = 'This language is no longer supported. Choose a supported language.';
+  }
   if (!disabledReason && runtimes.data && !runtimes.data.available) {
     disabledReason = runtimes.data.message || 'The code runner is not configured on this server.';
   }
@@ -110,6 +113,7 @@ export const CodeElement = memo(function CodeElement({ el, interactive }: Props)
             className="rounded bg-transparent font-mono text-[11px] opacity-80 outline-none"
             data-testid={`select-language-${el.id}`}
           >
+            {!LANGUAGES.some(l => l.id === language) && <option value={language} disabled>Choose a supported language</option>}
             {languageOptions.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
           </select>
         ) : (

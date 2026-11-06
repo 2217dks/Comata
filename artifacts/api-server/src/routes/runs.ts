@@ -3,7 +3,7 @@ import { RunCodeBody, RunCodeResponse, ListRuntimesResponse } from "@workspace/a
 import { requireMember, userId } from "../lib/auth";
 import { loadDoc, membership } from "../lib/notebooks";
 import * as Y from "yjs";
-import { execute, runtimes } from "../lib/runner";
+import { execute, runtimes, SUPPORTED_LANGUAGES } from "../lib/runner";
 
 const router: IRouter = Router();
 const locks = new Set<string>();
@@ -11,12 +11,12 @@ const rate = new Map<string, number[]>();
 router.get("/runtimes", async (_req, res): Promise<void> => {
   try {
     const list = await runtimes();
-    const supportedIds = new Set(["python", "javascript", "typescript", "c", "cpp", "java", "rust", "go"]);
+    const supportedIds = SUPPORTED_LANGUAGES;
     const expanded = list.flatMap(r => [r.language, ...(r.aliases || [])].filter(language => supportedIds.has(language)).map(language => ({ language, version: r.version })));
     const unique = [...new Map(expanded.map(r => [r.language, r])).values()];
     res.json(ListRuntimesResponse.parse({ available: unique.length > 0, runtimes: unique, message: unique.length ? "Connected to Piston" : "The runner has no supported languages installed." }));
   } catch {
-    res.json({ available: false, runtimes: [], message: "Code runner not connected. An external Piston sandbox is required; your code is saved and remains editable." });
+    res.json({ available: false, runtimes: [], message: "Code runner unavailable. Check the runner service, RUNNER_DOMAIN, and RUNNER_TOKEN. Your code is saved and remains editable." });
   }
 });
 router.post("/runs", requireMember, async (req, res): Promise<void> => {
@@ -54,7 +54,7 @@ router.post("/runs", requireMember, async (req, res): Promise<void> => {
     const output = await execute(input);
     res.set("Cache-Control", "no-store").json(RunCodeResponse.parse(output));
   } catch (err: any) {
-    res.status(err.status || 503).json({ error: err.name === "TimeoutError" ? "Run timed out after 10 seconds." : err.message || "Code runner unavailable.", code: "RUNNER_OFFLINE" });
+    res.status(err.status || 503).json({ error: err.name === "TimeoutError" ? "The code runner did not respond in time. Try again shortly." : err.message || "Code runner unavailable.", code: "RUNNER_OFFLINE" });
   } finally { locks.delete(uid); }
 });
 export default router;
