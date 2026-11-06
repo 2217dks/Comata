@@ -230,12 +230,27 @@ export const generateElementBodyPromptMax = 2000;
 
 export const generateElementBodyPreviousHtmlMax = 200000;
 
+export const generateElementBodyChangeRequestMax = 2000;
+
+export const generateElementBodyRepairErrorMax = 500;
+
+export const generateElementBodyWidthMin = 120;
+export const generateElementBodyWidthMax = 10000;
+
+export const generateElementBodyHeightMin = 120;
+export const generateElementBodyHeightMax = 10000;
+
 
 
 export const GenerateElementBody = zod.object({
   "notebookId": zod.string(),
   "prompt": zod.string().min(1).max(generateElementBodyPromptMax),
-  "previousHtml": zod.string().max(generateElementBodyPreviousHtmlMax).optional()
+  "previousHtml": zod.string().max(generateElementBodyPreviousHtmlMax).optional(),
+  "changeRequest": zod.string().max(generateElementBodyChangeRequestMax).optional(),
+  "repairError": zod.string().max(generateElementBodyRepairErrorMax).optional(),
+  "width": zod.number().min(generateElementBodyWidthMin).max(generateElementBodyWidthMax).optional(),
+  "height": zod.number().min(generateElementBodyHeightMin).max(generateElementBodyHeightMax).optional(),
+  "dark": zod.boolean().optional()
 })
 
 export const GenerateElementResponse = zod.object({

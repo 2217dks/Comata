@@ -19,6 +19,7 @@ import { PageSidebar } from './PageSidebar';
 import { GenerateDialog } from './GenerateDialog';
 import { INITIAL_DEFAULTS, borderInset, TOOL_KEYS, type Tool, type ToolDefaults } from './tools';
 import { cn } from '@/lib/utils';
+import { layerPatches } from '@/lib/layer-order';
 
 type NB = ReturnType<typeof useNotebookDoc>;
 
@@ -308,22 +309,13 @@ export function Board(props: BoardProps) {
 
   const zOrder = useCallback((op: 'forward' | 'backward' | 'front' | 'back') => {
     if (selRef.current.length !== 1) return;
-    const id = selRef.current[0];
-    const list = visRef.current;
-    const idx = list.findIndex((e) => e.id === id);
-    if (idx < 0) return;
-    const el = list[idx];
+    const patches = layerPatches(visRef.current, selRef.current[0], op);
+    if (!patches.length) return;
+    nb.beginGesture();
     nb.transact(() => {
-      if (op === 'front') nb.patchElement(id, { z: list[list.length - 1].z + 1 });
-      else if (op === 'back') nb.patchElement(id, { z: list[0].z - 1 });
-      else {
-        const other = list[op === 'forward' ? idx + 1 : idx - 1];
-        if (!other) return;
-        const z1 = el.z, z2 = other.z;
-        if (z1 === z2) nb.patchElement(id, { z: z2 + (op === 'forward' ? 0.5 : -0.5) });
-        else { nb.patchElement(id, { z: z2 }); nb.patchElement(other.id, { z: z1 }); }
-      }
+      patches.forEach(({ id, z }) => nb.patchElement(id, { z }));
     });
+    nb.endGesture();
   }, [nb]);
 
   const applyPayload = useCallback((fn: (el: ComataElement) => Record<string, unknown> | null) => {
@@ -340,11 +332,14 @@ export function Board(props: BoardProps) {
   }, [nb]);
 
   // ---------- generation ----------
-  const runGeneration = useCallback((elId: string, prompt: string, previousHtml?: string) => {
-    generateElement({ notebookId, prompt, ...(previousHtml ? { previousHtml } : {}) })
+  const runGeneration = useCallback((elId: string, prompt: string, previousHtml?: string, changeRequest?: string, repairError?: string) => {
+    const element = byIdRef.current.get(elId);
+    generateElement({ notebookId, prompt, previousHtml, changeRequest, repairError,
+      width: Math.min(10000, Math.max(120, element?.w ?? 560)),
+      height: Math.min(10000, Math.max(120, (element?.h ?? 400) - 32)), dark })
       .then((g) => {
         nb.patchElement(elId, {
-          payload: { title: g.title, description: g.description, prompt: g.prompt, spec: { html: g.html, specVersion: g.specVersion }, status: 'ready', errorMessage: null, libraryId: g.id },
+          payload: { title: g.title, description: g.description, spec: { html: g.html, specVersion: g.specVersion }, status: 'ready', errorMessage: null, libraryId: g.id, pendingChange: null, pendingRepair: null },
         });
         queryClient.invalidateQueries({ queryKey: getListGeneratedElementsQueryKey() });
       })
@@ -353,7 +348,7 @@ export function Board(props: BoardProps) {
         const msg = st === 429 ? 'Generation limit reached. Wait a minute and retry.' : st === 403 ? 'Your account is not on the AI allowlist.' : errorMessage(err, 'Generation failed.');
         nb.patchElement(elId, { payload: { status: 'error', errorMessage: msg } });
       });
-  }, [nb, notebookId, queryClient]);
+  }, [nb.patchElement, notebookId, queryClient, dark]);
 
   const startGeneration = (prompt: string) => {
     const c = viewportCenterWorld();
@@ -369,11 +364,13 @@ export function Board(props: BoardProps) {
       title: g.title, prompt: g.prompt, description: g.description, spec: { html: g.html, specVersion: g.specVersion }, status: 'ready', errorMessage: null, libraryId: g.id, generatorId: profile?.id ?? null,
     }));
   };
-  const onRegenerate = useCallback((el: ComataElement, prompt: string) => {
-    if (!prompt.trim()) return;
-    nb.patchElement(el.id, { payload: { status: 'generating', prompt, errorMessage: null } });
-    runGeneration(el.id, prompt, el.payload?.spec?.html);
-  }, [nb, runGeneration]);
+  const onRegenerate = useCallback((el: ComataElement, changeRequest?: string, repairError?: string) => {
+    const prompt = String(el.payload?.prompt ?? '').trim();
+    if (!prompt) return;
+    const change = changeRequest?.trim() || undefined;
+    nb.patchElement(el.id, { payload: { status: 'generating', pendingChange: change ?? null, pendingRepair: repairError ?? null, errorMessage: null } });
+    runGeneration(el.id, prompt, el.payload?.spec?.html, change, repairError);
+  }, [nb.patchElement, runGeneration]);
 
   // ---------- images ----------
   const insertImageFile = async (file: File, at?: Pt) => {
@@ -714,6 +711,7 @@ export function Board(props: BoardProps) {
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      if ((e.target as Element)?.closest?.('[role="menu"],[role="dialog"]')) return;
       if ((e.metaKey || e.ctrlKey) && ['+', '=', '-', '0'].includes(e.key)) {
         e.preventDefault();
         if (!presenting) {
@@ -811,13 +809,20 @@ export function Board(props: BoardProps) {
   let runBlockedReason: string | null = null;
   if (demo || !props.signedIn) runBlockedReason = 'Sign in to run code. The demo runs nothing on a server.';
   else if (role === 'VIEWER' && !props.allowViewerRuns) runBlockedReason = 'The owner has not allowed viewers to run code.';
-  const ctx: BoardCtx = {
+  const ctx = useMemo<BoardCtx>(() => ({
     notebookId, demo, canEdit, canRun: !runBlockedReason, runBlockedReason, signedIn: props.signedIn,
     profileId: profile?.id ?? null, canGenerate: !!profile?.canGenerate, dark,
     patchElement: nb.patchElement as BoardCtx['patchElement'], onRegenerate,
-  };
+  }), [notebookId, demo, canEdit, runBlockedReason, props.signedIn, profile?.id, profile?.canGenerate, dark, nb.patchElement, onRegenerate]);
 
   // ---------- render ----------
+  const onTextChange = useCallback((id: string, text: string) => nb.patchElement(id, { payload: { text } }), [nb.patchElement]);
+  const onHeightChange = useCallback((id: string, h: number) => nb.patchElement(id, { h }), [nb.patchElement]);
+  const onEditEnd = useCallback((id: string) => {
+    setEditingId(null);
+    const cur = byIdRef.current.get(id);
+    if (cur && cur.kind === 'text' && !String(cur.payload?.text ?? '').trim()) { nb.deleteElements([id]); setSelected([]); }
+  }, [nb.deleteElements]);
   const isInteractive = (el: ComataElement) =>
     INTERACTIVE_KINDS.has(el.kind) && !inkToolActive && (el.id === enteredId || presenting || !canEdit);
 
@@ -978,13 +983,9 @@ export function Board(props: BoardProps) {
             interactive={isInteractive(el)}
             editing={editingId === el.id}
             defaultInk={defaultInk}
-            onTextChange={(id, text) => nb.patchElement(id, { payload: { text } })}
-            onHeightChange={canEdit ? (id, h) => nb.patchElement(id, { h }) : undefined}
-            onEditEnd={(id) => {
-              setEditingId(null);
-              const cur = byIdRef.current.get(id);
-              if (cur && cur.kind === 'text' && !String(cur.payload?.text ?? '').trim()) { nb.deleteElements([id]); setSelected([]); }
-            }}
+            onTextChange={onTextChange}
+            onHeightChange={canEdit ? onHeightChange : undefined}
+            onEditEnd={onEditEnd}
           />
         ))}
         {draftWorld}
@@ -1113,19 +1114,38 @@ type MenuActions = {
   z: (op: 'forward' | 'backward' | 'front' | 'back') => void; moveTo: (pageId: string) => void; canPaste: boolean;
 };
 
-function ContextMenu({ x, y, onElement, single, pages, actions, onClose }: {
-  x: number; y: number; onElement: boolean; single: boolean; pages: { id: string; n: number; current: boolean }[] | null; actions: MenuActions; onClose: () => void;
-}) {
-  const [sub, setSub] = useState(false);
-  const Item = ({ label, kbd, onClick, disabled, danger, testId }: { label: string; kbd?: string; onClick: () => void; disabled?: boolean; danger?: boolean; testId: string }) => (
-    <button type="button" disabled={disabled} onClick={() => { onClick(); onClose(); }}
-      className={cn('flex w-full items-center justify-between gap-6 rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-[#1d2638]/[.07] disabled:opacity-35', danger && 'text-[#c13a20]')}
+function MenuItem({ label, kbd, onClick, disabled, danger, testId }: { label: string; kbd?: string; onClick: () => void; disabled?: boolean; danger?: boolean; testId: string }) {
+  return (
+    <button type="button" role="menuitem" disabled={disabled} onClick={onClick}
+      className={cn('flex w-full items-center justify-between gap-6 rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-[#1d2638]/[.07] focus-visible:bg-[#1d2638]/[.07] focus-visible:outline-none disabled:opacity-35', danger && 'text-[#c13a20]')}
       data-testid={testId}>
       {label}{kbd && <span className="font-mono text-[10px] opacity-50">{kbd}</span>}
     </button>
   );
+}
+
+const Item = MenuItem;
+
+function ContextMenu({ x, y, onElement, single, pages, actions, onClose }: {
+  x: number; y: number; onElement: boolean; single: boolean; pages: { id: string; n: number; current: boolean }[] | null; actions: MenuActions; onClose: () => void;
+}) {
+  const [sub, setSub] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus(); }, [x, y]);
   return (
-    <div data-chrome className="absolute z-30 min-w-[210px] rounded-xl border border-[#1d2638]/10 bg-[#fbf6ea] p-1 text-[#1d2638] shadow-[0_20px_40px_-18px_rgba(29,38,56,.55)] rise"
+    <div ref={menuRef} role="menu" aria-label="Canvas actions" data-chrome className="absolute z-30 min-w-[210px] rounded-xl border border-[#1d2638]/10 bg-[#fbf6ea] p-1 text-[#1d2638] shadow-[0_20px_40px_-18px_rgba(29,38,56,.55)]"
+      onClick={(e) => { if ((e.target as Element).closest('[role="menuitem"]')) onClose(); }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+        if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+          e.preventDefault();
+          const buttons = Array.from(menuRef.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+          const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (index + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+          buttons[next]?.focus();
+        }
+      }}
       style={{ left: x, top: y, maxHeight: 'min(380px, calc(100% - 8px))', overflowY: 'auto' }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} data-testid="context-menu">
       {onElement ? (
         <>

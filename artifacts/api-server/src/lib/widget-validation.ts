@@ -7,7 +7,7 @@ export function widgetProblem(html: string): string | null {
     return "Return a complete HTML document with closing body and html tags. The previous output was incomplete.";
   }
   if (/<script\b[^>]*\bsrc\s*=/i.test(html) || /<link\b[^>]*\bhref\s*=/i.test(html)) {
-    return "External scripts/styles cannot load in the sandbox. Use the preloaded window.Comata toolkit.";
+    return "External scripts/styles cannot load. Use only inline HTML, CSS and vanilla JavaScript.";
   }
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)];
   if ((html.match(/<script\b/gi) || []).length !== scripts.length) return "Close every script tag.";
@@ -17,10 +17,10 @@ export function widgetProblem(html: string): string | null {
     catch (error) { return `Fix JavaScript syntax: ${(error as Error).message.slice(0, 200)}. Use plain inline scripts, not modules or imports.`; }
   }
   const body = html.match(/<body\b[^>]*>([\s\S]*)<\/body\s*>/i)?.[1] || "";
-  const visible = body.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  const visible = body.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, "").replace(/<!--[\s\S]*?-->/g, "").trim();
   if (!visible) return "The body is empty. Include visible teaching content and working controls.";
-  if (/\b(?:window\.)?(?:CodeMirror|Plotly|Desmos|ReactDOM|THREE)\s*[.(]/.test(scripts.map(s => s[2]).join("\n"))) {
-    return "Those globals do not exist in the frame. Use Comata.createCodeEditor or Comata.createGraph, not external library globals.";
+  if (/\b(?:window\.)?(?:Comata|CodeMirror|Plotly|Desmos|React|ReactDOM|THREE|Chart|math)\s*[.(]/.test(scripts.map(s => s[2]).join("\n"))) {
+    return "Library globals are not available. Use native DOM, Canvas2D, SVG and Math only.";
   }
   return null;
 }

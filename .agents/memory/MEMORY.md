@@ -1,1 +1,1 @@
-- [Widget verification](widget-verification.md) — provider success and frame load do not prove native tools have rendered; software WebGL can delay snapshots.
+- [Widget verification](widget-verification.md) — provider success and frame load do not prove widget rendering or controls work; legacy WebGL can delay snapshots.

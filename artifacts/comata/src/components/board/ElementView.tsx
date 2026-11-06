@@ -1,12 +1,13 @@
 import { borderInset } from './tools';
-import { memo, useEffect, useLayoutEffect, useRef } from 'react';
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef } from 'react';
 import { Code2, FunctionSquare, Sparkles, ImageOff } from 'lucide-react';
 import type { ComataElement } from '@/lib/notebook';
 import { bboxOf, canRotate, inkPath, isLine, pointsBounds } from '@/lib/geometry';
 import { RichText } from '@/components/rich-text';
-import { CodeElement } from './CodeElement';
-import { MathElement } from './MathElement';
 import { CustomElement } from './CustomElement';
+
+const CodeElement = lazy(() => import('./CodeElement').then(m => ({ default: m.CodeElement })));
+const MathElement = lazy(() => import('./MathElement').then(m => ({ default: m.MathElement })));
 
 export const STICKY_FILL = '#f7d978';
 
@@ -222,7 +223,7 @@ export const ElementView = memo(function ElementView(props: Props) {
         visibility: hidden ? 'hidden' : undefined,
       }}
     >
-      {body}
+      <Suspense fallback={<Placeholder el={el} />}>{body}</Suspense>
     </div>
   );
 });

@@ -342,6 +342,11 @@ components:
         notebookId: { type: string }
         prompt: { type: string, minLength: 1, maxLength: 2000 }
         previousHtml: { type: string, maxLength: 200000 }
+        changeRequest: { type: string, maxLength: 2000 }
+        repairError: { type: string, maxLength: 500 }
+        width: { type: number, minimum: 120, maximum: 10000 }
+        height: { type: number, minimum: 120, maximum: 10000 }
+        dark: { type: boolean }
     GeneratedElement:
       type: object
       required: [id, title, prompt, description, html, specVersion, createdAt]

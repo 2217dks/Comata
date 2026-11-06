@@ -30,10 +30,10 @@ router.post("/ai/generate", async (req, res): Promise<void> => {
   locks.add(who.id);
   recent.push(Date.now()); generationRate.set(who.id, recent);
   try {
-    const generated = await generateWidget(input.prompt, input.previousHtml);
+    const generated = await generateWidget(input.prompt, input.previousHtml, input);
     const [record] = await db.insert(generatedElementsTable).values({
       id: randomUUID(), userId: who.id, prompt: input.prompt, ...generated,
-      specVersion: input.previousHtml ? 2 : 1,
+      specVersion: 3,
     }).returning();
     res.json(GenerateElementResponse.parse({ ...record, createdAt: record.createdAt.toISOString() }));
   } catch (err: any) {

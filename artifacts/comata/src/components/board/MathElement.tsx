@@ -171,7 +171,10 @@ export function Plot3D({ exprs, compiled, scope, interactive, dark }: {
     camera.position.set(7, 6, 7);
     camera.up.set(0, 1, 0);
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
+    // Render only on actual view/size/data changes. Idle graphs cost no frames.
+    controls.enableDamping = false;
+    const render = () => renderer.render(scene, camera);
+    controls.addEventListener('change', render);
     scene.add(new THREE.AmbientLight(0xffffff, 0.75));
     const dl = new THREE.DirectionalLight(0xffffff, 0.9);
     dl.position.set(5, 10, 6);
@@ -187,18 +190,21 @@ export function Plot3D({ exprs, compiled, scope, interactive, dark }: {
       renderer.setSize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      render();
     };
     const ro = new ResizeObserver(resize);
     ro.observe(host);
     resize();
-    let raf = 0;
-    const loop = () => { controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop); };
-    loop();
     return () => {
-      cancelAnimationFrame(raf);
       ro.disconnect();
+      controls.removeEventListener('change', render);
       controls.dispose();
-      group.children.forEach((m) => { const mesh = m as THREE.Mesh; mesh.geometry?.dispose(); (mesh.material as THREE.Material)?.dispose(); });
+      scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        mesh.geometry?.dispose();
+        if (Array.isArray(mesh.material)) mesh.material.forEach(m => m.dispose());
+        else mesh.material?.dispose();
+      });
       renderer.dispose();
       renderer.domElement.remove();
       ctx.current = null;

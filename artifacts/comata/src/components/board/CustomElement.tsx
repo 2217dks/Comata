@@ -4,6 +4,7 @@ import type { ComataElement } from '@/lib/notebook';
 import { useBoard } from './board-context';
 import { cn } from '@/lib/utils';
 import { WIDGET_BOOTSTRAP as BOOT } from '@/widgets/bootstrap';
+import { WidgetRevisionDialog } from './WidgetRevisionDialog';
 
 const CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'";
@@ -26,17 +27,26 @@ export const CustomElement = memo(function CustomElement({ el, interactive }: { 
   const [frameState, setFrameState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [frameError, setFrameError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [prompt, setPrompt] = useState<string>(p.prompt ?? '');
   const [toolkit, setToolkit] = useState<string | null>(null);
+  const legacy = !!html && Number(p.spec?.specVersion ?? 1) < 3 && /\bComata\s*[.[]/.test(html);
   useEffect(() => {
-    if (!html) return;
+    if (!legacy) return;
     let live = true;
     import('virtual:comata-widget-runtime').then(module => { if (live) setToolkit(module.default); })
       .catch(() => { if (live) { setFrameState('error'); setFrameError('The built-in widget toolkit could not load. Please reload.'); } });
     return () => { live = false; };
-  }, [html]);
-  const srcDoc = useMemo(() => (html && toolkit !== null ? buildSrcDoc(html, toolkit) : ''), [html, toolkit]);
+  }, [legacy]);
+  const srcDoc = useMemo(() => (html && (!legacy || toolkit !== null) ? buildSrcDoc(html, legacy ? toolkit! : '') : ''), [html, legacy, toolkit]);
   const own = !!board.profileId && p.generatorId === board.profileId && board.canEdit && board.canGenerate;
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || !srcDoc) return;
+    const notify = () => frame.contentWindow?.postMessage({ type: 'resize', w: frame.clientWidth, h: frame.clientHeight }, '*');
+    const ro = new ResizeObserver(notify);
+    ro.observe(frame);
+    frame.addEventListener('load', notify);
+    return () => { ro.disconnect(); frame.removeEventListener('load', notify); };
+  }, [srcDoc, status]);
 
   useEffect(() => {
     if (!srcDoc) return;
@@ -68,41 +78,24 @@ export const CustomElement = memo(function CustomElement({ el, interactive }: { 
       });
     }, 6000);
     return () => { window.removeEventListener('message', onMsg); clearTimeout(t); };
-  }, [srcDoc]);
+  }, [srcDoc, status]);
 
   const shell = cn('relative flex h-full w-full flex-col overflow-hidden rounded-xl border',
     board.dark ? 'border-white/10 bg-[#121a28]' : 'border-[#1d2638]/12 bg-[#fffdf7]');
 
-  const promptEditor = (
-    <div className="mt-2 w-full space-y-2" onPointerDown={(e) => e.stopPropagation()}>
-      <textarea
-        value={prompt}
-        onChange={(e) => setPrompt(e.target.value)}
-        rows={3}
-        maxLength={2000}
-        className="w-full resize-none rounded-lg border bg-background/60 p-2 text-xs outline-none focus:ring-1 focus:ring-primary"
-        data-testid={`input-regen-prompt-${el.id}`}
-      />
-      <div className="flex gap-2">
-        <button type="button" disabled={!prompt.trim()} onClick={() => { setEditing(false); board.onRegenerate(el, prompt.trim()); }}
-          className="rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50" data-testid={`button-regen-submit-${el.id}`}>
-          Regenerate
-        </button>
-        <button type="button" onClick={() => setEditing(false)} className="rounded-md px-2.5 py-1 text-xs hover:bg-muted">Cancel</button>
-      </div>
-    </div>
-  );
+  const promptEditor = <WidgetRevisionDialog open={editing} onOpenChange={setEditing} originalPrompt={p.prompt ?? ''}
+    onSubmit={change => board.onRegenerate(el, change)} />;
 
   if (status === 'generating') {
     return (
       <div className={cn(shell, 'shimmer items-center justify-center p-5 text-center')} data-testid={`custom-generating-${el.id}`}>
         <Sparkles className="ink-pulse h-6 w-6 text-primary" />
         <div className="mt-2 font-display text-lg">Sketching the widget</div>
-        <p className="mt-1 line-clamp-3 max-w-[90%] text-xs opacity-60">{p.prompt}</p>
+        <p className="mt-1 line-clamp-3 max-w-[90%] text-xs opacity-60">{p.pendingChange || (p.pendingRepair ? 'Repairing the current widget' : p.prompt)}</p>
       </div>
     );
   }
-  if (status === 'error' || !html) {
+  if (!html) {
     return (
       <div className={cn(shell, 'items-center justify-center p-5 text-center')} data-testid={`custom-error-${el.id}`}>
         <AlertTriangle className="h-6 w-6 text-[#d9482b]" />
@@ -110,11 +103,11 @@ export const CustomElement = memo(function CustomElement({ el, interactive }: { 
         <p className="mt-1 max-w-[90%] text-xs opacity-70">{p.errorMessage || 'The widget could not be generated.'}</p>
         {own && interactive && !editing && (
           <div className="mt-3 flex gap-2" onPointerDown={(e) => e.stopPropagation()}>
-            <button type="button" onClick={() => board.onRegenerate(el, p.prompt ?? '')} className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground" data-testid={`button-retry-${el.id}`}>
+            <button type="button" onClick={() => board.onRegenerate(el, p.pendingChange, p.pendingRepair)} className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground" data-testid={`button-retry-${el.id}`}>
               <RefreshCw className="h-3 w-3" /> Retry
             </button>
             <button type="button" onClick={() => setEditing(true)} className="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs" data-testid={`button-edit-prompt-${el.id}`}>
-              <PencilLine className="h-3 w-3" /> Edit prompt
+              <PencilLine className="h-3 w-3" /> Edit widget
             </button>
           </div>
         )}
@@ -130,12 +123,16 @@ export const CustomElement = memo(function CustomElement({ el, interactive }: { 
         <Sparkles className="h-3 w-3 text-primary" />
         <span className="min-w-0 flex-1 truncate font-semibold">{p.title || 'Widget'}</span>
         {own && interactive && (
-          <button type="button" onClick={() => setEditing((v) => !v)} className="opacity-60 hover:opacity-100" title="Edit prompt" data-testid={`button-edit-widget-${el.id}`}>
-            <PencilLine className="h-3.5 w-3.5" />
+          <button type="button" onPointerDown={e => e.stopPropagation()} onClick={() => setEditing((v) => !v)} className="inline-flex items-center gap-1 rounded px-1.5 py-1 opacity-80 hover:bg-muted hover:opacity-100" title="Edit widget" data-testid={`button-edit-widget-${el.id}`}>
+            <PencilLine className="h-3.5 w-3.5" /> Edit
           </button>
         )}
       </div>
-      {editing && <div className="border-b px-3 pb-2">{promptEditor}</div>}
+      {promptEditor}
+      {status === 'error' && <div className="border-b px-3 py-2 text-xs text-destructive" role="alert">
+        Update failed. The previous widget is preserved. {p.errorMessage}
+        {own && interactive && <button type="button" className="ml-2 underline" onClick={() => board.onRegenerate(el, p.pendingChange, p.pendingRepair)}>Retry update</button>}
+      </div>}
       <div className="relative min-h-0 flex-1">
         {srcDoc && <iframe
           ref={frameRef}
@@ -150,7 +147,7 @@ export const CustomElement = memo(function CustomElement({ el, interactive }: { 
         {frameState === 'error' && (
           <div className="absolute inset-x-2 bottom-2 rounded-lg bg-[#1d2638] px-2.5 py-1.5 text-[11px] text-[#ffd9cc]" data-testid={`text-widget-error-${el.id}`}>
             Widget error: {frameError}
-            {own && interactive && <button type="button" className="ml-2 underline" onClick={() => board.onRegenerate(el, `${p.prompt ?? ''}\nRepair the previous widget. Runtime error: ${frameError}. Use the documented Comata toolkit APIs.`)}>Repair widget</button>}
+            {own && interactive && <button type="button" className="ml-2 underline" onClick={() => board.onRegenerate(el, undefined, frameError ?? 'Widget did not initialize')}>Repair widget</button>}
           </div>
         )}
       </div>

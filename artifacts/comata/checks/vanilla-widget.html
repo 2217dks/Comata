@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vanilla widget regression</title>
+<style>
+body{margin:24px;background:#f6f1e6;color:#1d2638;font:14px system-ui}h1{font-size:20px}
+iframe{display:block;width:100%;height:100%;border:0}
+.resize{width:min(680px,100%);height:460px;min-width:240px;min-height:200px;resize:both;overflow:hidden;border:1px solid #bebdb3;border-radius:12px}
+#status{margin:12px 0}
+</style></head><body>
+<h1>Generated vanilla widget in the actual isolated sandbox</h1>
+<p>Resize the lower-right corner. The widget must redraw without libraries or network access.</p>
+<div id="status">Loading generated document…</div>
+<div class="resize"><iframe id="widget" sandbox="allow-scripts" title="Generated unit circle"></iframe></div>
+<script type="module">
+import { buildSrcDoc } from '../src/components/board/CustomElement.tsx';
+const frame = document.getElementById('widget');
+window.addEventListener('message', event => {
+  if(event.source !== frame.contentWindow || event.data?.__comata !== 1) return;
+  const status = document.getElementById('status');
+  if(event.data.type === 'error') { status.dataset.failed='true'; status.textContent = 'ERROR: ' + event.data.message; }
+  if(event.data.type === 'ready' && !status.dataset.failed) status.textContent='Sandbox ready — vanilla HTML, CSS and JavaScript.';
+});
+const {default: html} = await import('./generated/widget.html?raw');
+frame.srcdoc = buildSrcDoc(html);
+</script></body></html>

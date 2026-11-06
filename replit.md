@@ -47,7 +47,9 @@ The user approved adapting the services to this environment rather than keeping 
 - The public home is an explicitly local interactive demo. Signed-in users use persisted notebooks; do not confuse demo persistence with shared notebook storage.
 - API logging uses pino and must never include code input/output, API credentials, or SDK request headers.
 - Custom iframe CSP must be injected before widget content, with `sandbox="allow-scripts"` and no `allow-same-origin`.
-- Generated widgets use the bundled `window.Comata` toolkit (native plots and CodeMirror), not external imports or assumed library globals. Keep the generation prompt's tool contract consistent with the isolated runtime. Never expose auth, notebook state or server execution to the frame.
+- New generated widgets use only base HTML, CSS and vanilla JavaScript, with no toolkit or library globals. The legacy toolkit is loaded only for older documents that explicitly use it. Never expose auth, notebook state or server execution to the frame.
+- Widget creation prompts are permanent intent. Keep requested changes and runtime repair errors separate; revise current HTML, preserve the last working HTML on failure, and never overwrite the creation prompt.
+- Layer steps cross only the nearest overlapping bounding box on the active surface, preserving other elements' relative order. Front/back are absolute within that surface.
 - The three editor system modules `lib/notebook.ts`, `lib/format.ts`, and `lib/uploads.ts` are shared entry points for synchronization, portability, and images.
 
 ## Verification boundaries

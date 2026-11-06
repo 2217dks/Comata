@@ -49,10 +49,16 @@ function updateText(text: Y.Text, next: string) {
   const insert = next.slice(start, next.length - end);
   if (insert) text.insert(start, insert);
 }
-export function projectElements(doc: Y.Doc): ComataElement[] {
+export function projectElements(doc: Y.Doc, cache?: WeakMap<Y.Map<any>, ComataElement>): ComataElement[] {
   return Array.from(doc.getMap<Y.Map<any>>("elements").values())
     .filter(v => v instanceof Y.Map)
-    .map(v => v.toJSON() as ComataElement)
+    .map(v => {
+      const cached = cache?.get(v);
+      if (cached) return cached;
+      const element = v.toJSON() as ComataElement;
+      cache?.set(v, element);
+      return element;
+    })
     .sort((a, b) => a.z - b.z);
 }
 
@@ -77,6 +83,7 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
   const readOnly = options.readOnly === true;
   const queryClient = useQueryClient();
   const doc = useMemo(() => new Y.Doc(), [id, demo]);
+  const projectionCache = useMemo(() => new WeakMap<Y.Map<any>, ComataElement>(), [doc]);
   const undoManager = useMemo(() => new Y.UndoManager([doc.getMap("elements"), doc.getArray("pages")], {
     trackedOrigins: new Set([LOCAL]), captureTimeout: 500,
   }), [doc]);
@@ -128,7 +135,10 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
         if (!stopped && queued.length && !retry) batching = setTimeout(flush, 40);
       }
     };
-    const update = (bytes: Uint8Array, origin: any) => {
+    const update = (bytes: Uint8Array, origin: any, _doc: Y.Doc, transaction: Y.Transaction) => {
+      // Yjs includes changed ancestors, so nested text/payload edits invalidate
+      // their element while unchanged elements retain identity for React.memo.
+      transaction.changedParentTypes.forEach((_events, type) => projectionCache.delete(type as Y.Map<any>));
       rerender();
       if (origin === REMOTE) return;
       if (demo) {
@@ -208,7 +218,7 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
       window.removeEventListener("online", online);
       window.removeEventListener("beforeunload", beforeUnload);
     };
-  }, [doc, demo, id, clientId, undoManager, queryClient]);
+  }, [doc, demo, id, clientId, undoManager, queryClient, projectionCache]);
 
   const transact = useCallback((fn: () => void) => {
     if (readonlyRef.current || !readyRef.current) return;
@@ -309,7 +319,7 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
       body: JSON.stringify({ clientId, ...p }),
     }).catch(() => {});
   }, [demo, id, clientId]);
-  const elements = useMemo(() => projectElements(doc), [doc, version]);
+  const elements = useMemo(() => projectElements(doc, projectionCache), [doc, version, projectionCache]);
   const pages = useMemo(() => doc.getArray<ComataPage>("pages").toArray(), [doc, version]);
   return {
     doc, elements, pages, status, error, peers, addElement, patchElement, deleteElements, transact,

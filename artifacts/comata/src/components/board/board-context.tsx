@@ -13,7 +13,7 @@ export type BoardCtx = {
   canGenerate: boolean;
   dark: boolean;
   patchElement: (id: string, patch: Partial<ComataElement> & { payload?: Record<string, unknown> }) => void;
-  onRegenerate: (el: ComataElement, prompt: string) => void;
+  onRegenerate: (el: ComataElement, changeRequest?: string, repairError?: string) => void;
 };
 
 export const BoardContext = createContext<BoardCtx | null>(null);

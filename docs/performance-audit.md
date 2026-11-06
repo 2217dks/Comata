@@ -1,0 +1,72 @@
+# Comata performance audit
+
+Date: 2026-11-06. Scope: development preview, canvas rendering/editing, context
+menus, math rendering, widget initialization, and production frontend bundle.
+This is not a production load test or a device-wide FPS guarantee.
+
+## Findings and fixes
+
+| Priority | Finding | Change | Evidence |
+| --- | --- | --- | --- |
+| High | Every Yjs update serialized every element, replacing their React identities. | Cache projections by Y.Map; invalidate changed ancestors, including nested Y.Text/payload edits. | 1,000 elements, 100 single-element drag-style projections: 65.79 ms uncached vs 12.38 ms cached, 5.31× faster in this container. |
+| High | Board context and inline callbacks invalidated memoized interactive elements during unrelated board updates. | Memoize context and text/height callbacks; stabilize generation callbacks. | Code inspection; unchanged element identity regression test. |
+| High | An idle 3D graph continuously scheduled animation frames and drew the same scene. | Render on orbit changes, resize, theme and equation updates; release all scene resources on disposal. | No perpetual RAF remains in Plot3D. Idle scheduled render frames drop from one per display frame to zero; not an empirical GPU/FPS benchmark. |
+| High | CodeMirror, math.js and three.js were in the initial app chunk, including blank notebooks and management pages. | Lazy-load code and math element components with local Suspense placeholders. | Production entry: 3,143.53 KB / 949.97 KB gzip before, 1,074.41 KB / 330.92 KB gzip after: approximately 65% less compressed entry JS. |
+| High | Every generated iframe received a large bundled native toolkit even when unnecessary. | New widgets receive only the small trusted bridge. Load toolkit solely for legacy documents that explicitly use it. | Toolkit chunk is 2,585.91 KB / 770.97 KB gzip; it is not loaded or injected for new format widgets. Live provider output: 10,186 characters, no Comata dependency, ResizeObserver present. |
+| High | Menu item component types were declared inside the parent render, causing remounts between pointer events; entrance motion also moved hit targets. | Stable module-level menu items; remove movement animation; retain pointer event isolation and add keyboard focus/navigation. | Source diagnosis and editor regression pass. |
+
+## Correctness protections
+
+- Projection tests check nested text changes, unchanged reference reuse, undo and deletion.
+- Layer tests check nearest overlap, skipped disjoint elements, ties, rotation,
+  negative dimensions, and absolute front/back. Gap insertion generally changes
+  one element; tied/exhausted numeric stacks are normalized in one transaction.
+- Widget API tests check that original intent, requested changes and repair errors
+  remain separate. A failed update retains the last HTML instead of deleting it.
+- New widget iframe policy remains opaque-origin and no-network. ResizeObserver
+  and host resize events report actual content dimensions; canvas DPR is capped
+  in the generation contract.
+- Workspace typecheck and production build pass. Build has non-blocking existing
+  sourcemap warnings in tooltip/dropdown wrappers and large lazy-chunk warnings.
+- Desktop browser regression passed: duplicate created exactly one item, menus
+  closed and keyboard activation worked, overlapping notes swapped visual order,
+  an isolated element did not move on a relative step, and text edit/undo/redo
+  survived reload without changing unrelated content. Signed-in AI revision UI
+  was not browser-tested; its request separation and failure retention were
+  verified by tests and implementation inspection.
+
+## Reproduction
+
+From artifacts/comata, bundle the Node tests using esbuild:
+
+```sh
+pnpm exec esbuild src/lib/notebook-performance.test.ts \
+  --bundle --platform=node --format=esm \
+  --define:import.meta.env.BASE_URL='"/"' \
+  --outfile=/tmp/comata-projection-test.mjs
+node --test /tmp/comata-projection-test.mjs
+```
+
+The benchmark warms both paths, changes one element per iteration, and includes
+sorting and projection. It does not assert wall-clock timings on shared hardware.
+Production bundle measurement:
+
+```sh
+PORT=5000 BASE_PATH=/ pnpm --filter @workspace/comata run build
+```
+
+## Remaining limits
+
+- The code and math chunks are still substantial (287 KB and 331 KB gzip);
+  notebooks containing both still download both. Lazy loading defers cost,
+  rather than eliminating needed capabilities.
+- All elements on the active surface remain mounted. Huge notebooks can still
+  have high DOM/iframe costs; viewport virtualization needs a deliberate state
+  retention design so offscreen code inputs and widget interaction state survive.
+- Implicit plots remain bounded CPU work on the main thread. Worker-based
+  sampling is a possible later improvement for many simultaneous surfaces.
+- The synchronous local demo storage path and large shared HTML updates can still
+  become expensive in extreme documents. No persistence batching or server-side
+  collaboration behavior was changed in this audit.
+- No production throughput, authenticated multi-session benchmark, mobile-device
+  FPS trace or guarantee about arbitrary AI-generated programs is claimed.

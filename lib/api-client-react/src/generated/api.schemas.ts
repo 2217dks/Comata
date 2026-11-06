@@ -178,6 +178,21 @@ export interface GenerationInput {
   prompt: string;
   /** @maxLength 200000 */
   previousHtml?: string;
+  /** @maxLength 2000 */
+  changeRequest?: string;
+  /** @maxLength 500 */
+  repairError?: string;
+  /**
+     * @minimum 120
+     * @maximum 10000
+     */
+  width?: number;
+  /**
+     * @minimum 120
+     * @maximum 10000
+     */
+  height?: number;
+  dark?: boolean;
 }
 
 export interface GeneratedElement {
