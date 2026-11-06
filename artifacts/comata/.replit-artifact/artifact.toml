@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Comata"
+description = "A collaborative STEM teaching notebook with an infinite canvas, presentation pages, ink, runnable code elements, interactive math, and portable .comata files."
+version = "1.0.0"
+id = "artifacts/comata"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 25561
+
+[services.development]
+run = "pnpm --filter @workspace/comata run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/comata", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/comata/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "25561"
+BASE_PATH = "/"
