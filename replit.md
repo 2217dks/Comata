@@ -1,45 +1,53 @@
-# [Project name]
+# Comata
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A collaborative STEM teaching notebook: infinite canvases and presentation pages combine ink, code, mathematics, images, and generated interactive elements.
 
-## Run & Operate
+## Run & operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- `pnpm --filter @workspace/comata run dev` — frontend, through the managed artifact workflow.
+- `pnpm --filter @workspace/api-server run dev` — shared API, through its managed workflow.
+- `pnpm run typecheck` — full workspace TypeScript check.
+- `pnpm --filter @workspace/api-spec run codegen` — regenerate hooks and API validation.
+- `pnpm --filter @workspace/db run push` — development schema changes only. Publish handles the managed production schema.
 
-## Stack
+## Product sources and precedence
 
-- pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+The original specifications are in `attached_assets/`. Read IDEA for the vision, the numbered ADRs for settled decisions, and interaction-rules for pointer and presentation behavior.
 
-## Where things live
+**Newer ADRs and updated interaction rules override stale checklist entries.**
+In particular: no frames, no follow mode, presentation uses separate 1920×1080 page coordinate spaces, and present playback is local. Stdin and run results are private and ephemeral, not shared, stored, or exported.
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+The user approved adapting the services to this environment rather than keeping the original Supabase/Liveblocks/Better-Auth topology. This is an architecture adaptation, not permission to reduce the specified notebook behavior.
 
-## Architecture decisions
+## Stack & boundaries
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- React + Vite frontend at `artifacts/comata`.
+- Express API at `artifacts/api-server`, mounted at `/api`.
+- Clerk handles identity and browser-cookie authentication; no local password/session implementation.
+- Managed PostgreSQL + Drizzle hold notebook metadata, membership, allowlist, generated-library rows, asset metadata, and opaque base64 Yjs snapshots. Never model element geometry in SQL.
+- Yjs is element/page state truth. Authenticated SSE receives updates/presence; POST merges changes. Postgres row locks prevent lost snapshots and LISTEN/NOTIFY distributes changes between API processes.
+- App Storage holds image bytes; database rows contain notebook-scoped content hashes and object paths. Upload directly to signed URLs, not through the API.
+- CodeMirror handles source editing; math.js/KaTeX/Canvas2D/three.js handle mathematics.
+- `.comata` is a ZIP with `manifest.json`, `doc.yjs`, `notebook.db` (real SQLite structured payload tables), and content-hashed image assets.
+- Generated HTML runs in an opaque-origin, no-network sandbox. Interaction state is per user.
 
-## Product
+## Configuration
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- Auth keys and storage settings are provisioned by their managed services.
+- `GEMINI_API_KEY` is a server-only user-provided secret for AI Create.
+- `ADMIN_EMAILS` is an owner-configured comma-separated list. Never hardcode personal email addresses or grant the first random registrant admin access. Admins may manage the deny-by-default AI allowlist.
+- `PISTON_RUNNER_URL` must point to a trusted, externally hosted Piston sandbox's `/api/v2` endpoint. There is deliberately no unsandboxed local execution fallback.
+- Code runs are synchronous, limited to one in-flight run per account and five per minute. Runner caps: 10 seconds and 512 MB. AI generation is limited to one in-flight request and 20/hour/account.
 
-## User preferences
+## Development conventions
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- OpenAPI is the HTTP contract; regenerate after changes. Do not hand-edit generated hooks.
+- Web requests use same-origin cookies, not manually managed Bearer tokens.
+- The public home is an explicitly local interactive demo. Signed-in users use persisted notebooks; do not confuse demo persistence with shared notebook storage.
+- API logging uses pino and must never include code input/output, API credentials, or SDK request headers.
+- Custom iframe CSP must be injected before widget content, with `sandbox="allow-scripts"` and no `allow-same-origin`.
+- The three editor system modules `lib/notebook.ts`, `lib/format.ts`, and `lib/uploads.ts` are shared entry points for synchronization, portability, and images.
 
-## Gotchas
+## Verification boundaries
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
-
-## Pointers
-
-- See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+The initial build does not include end-to-end or code-review testing. Signed-in collaboration and provider-dependent flows require subsequent authenticated verification. A missing external runner must be shown honestly in the UI, not replaced by fabricated output.

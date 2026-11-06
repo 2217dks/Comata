@@ -1,36 +1,381 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
-  version: 0.1.0
-  description: API specification
+  version: 1.0.0
+  description: Comata notebook API
 servers:
   - url: /api
-    description: Base API path
-tags:
-  - name: health
-    description: Health operations
 paths:
   /healthz:
     get:
       operationId: healthCheck
-      tags: [health]
-      summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
           content:
             application/json:
+              schema: { $ref: "#/components/schemas/HealthStatus" }
+  /profile:
+    get:
+      operationId: getProfile
+      responses:
+        "200":
+          description: Current member profile and capabilities
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+  /notebooks:
+    get:
+      operationId: listNotebooks
+      responses:
+        "200":
+          description: Owned and shared notebooks
+          content:
+            application/json:
               schema:
-                $ref: "#/components/schemas/HealthStatus"
+                type: array
+                items: { $ref: "#/components/schemas/Notebook" }
+    post:
+      operationId: createNotebook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotebookInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Notebook" }
+  /notebooks/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getNotebook
+      responses:
+        "200":
+          description: Notebook metadata
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Notebook" }
+    patch:
+      operationId: updateNotebook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotebookUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Notebook" }
+    delete:
+      operationId: deleteNotebook
+      responses:
+        "204": { description: Deleted }
+  /notebooks/{id}/updates:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: syncNotebook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DocUpdate" }
+      responses:
+        "200":
+          description: Persisted Yjs update
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncResult" }
+  /notebooks/{id}/events:
+    get:
+      operationId: streamNotebook
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Cookie-authenticated SSE stream; snapshot, update, presence and metadata events
+          content:
+            text/event-stream:
+              schema: { type: string }
+  /notebooks/{id}/presence:
+    post:
+      operationId: sendPresence
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PresenceInput" }
+      responses:
+        "204": { description: Presence broadcast }
+  /join:
+    post:
+      operationId: joinNotebook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShareInput" }
+      responses:
+        "200":
+          description: Membership granted by share token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Notebook" }
+  /runtimes:
+    get:
+      operationId: listRuntimes
+      responses:
+        "200":
+          description: Runner availability and languages
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunnerStatus" }
+  /runs:
+    post:
+      operationId: runCode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunInput" }
+      responses:
+        "200":
+          description: Private ephemeral run result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunResult" }
+  /ai/generate:
+    post:
+      operationId: generateElement
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GenerationInput" }
+      responses:
+        "200":
+          description: Generated HTML saved in private library
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GeneratedElement" }
+  /ai/library:
+    get:
+      operationId: listGeneratedElements
+      responses:
+        "200":
+          description: Immutable generated element versions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/GeneratedElement" }
+  /ai/access:
+    get:
+      operationId: listAiAccess
+      responses:
+        "200":
+          description: Admin only allowlist
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AccessEntry" }
+    post:
+      operationId: grantAiAccess
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessInput" }
+      responses:
+        "200":
+          description: Granted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessEntry" }
+  /ai/access/{email}:
+    delete:
+      operationId: revokeAiAccess
+      parameters:
+        - { name: email, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Revoked }
+  /storage/uploads/request-url:
+    post:
+      operationId: requestUploadUrl
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UploadUrlRequest" }
+      responses:
+        "200":
+          description: Authenticated notebook-scoped upload URL
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadUrlResponse" }
+  /storage/objects/{objectPath}:
+    get:
+      operationId: getStorageObject
+      parameters:
+        - { name: objectPath, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Protected image bytes
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
 components:
   schemas:
     HealthStatus:
       type: object
+      required: [status]
       properties:
-        status:
-          type: string
-      required:
-        - status
-
+        status: { type: string }
+    Profile:
+      type: object
+      required: [id, name, email, isAdmin, canGenerate]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+        isAdmin: { type: boolean }
+        canGenerate: { type: boolean }
+    Notebook:
+      type: object
+      required: [id, title, kind, background, role, ownerId, updatedAt, createdAt, allowViewerRuns, shareRole, shareToken]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        kind: { type: string, enum: [canvas, presentation] }
+        background: { type: string, enum: [light, dark] }
+        role: { type: string, enum: [OWNER, EDITOR, VIEWER] }
+        ownerId: { type: string }
+        updatedAt: { type: string }
+        createdAt: { type: string }
+        allowViewerRuns: { type: boolean }
+        shareRole: { type: string, enum: [disabled, EDITOR, VIEWER] }
+        shareToken: { type: [string, "null"] }
+    NotebookInput:
+      type: object
+      required: [title, kind, background]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 180 }
+        kind: { type: string, enum: [canvas, presentation] }
+        background: { type: string, enum: [light, dark] }
+        initialUpdate: { type: string, maxLength: 15000000 }
+    NotebookUpdate:
+      type: object
+      properties:
+        title: { type: string, minLength: 1, maxLength: 180 }
+        allowViewerRuns: { type: boolean }
+        shareRole: { type: string, enum: [disabled, EDITOR, VIEWER] }
+    DocUpdate:
+      type: object
+      required: [update, clientId]
+      properties:
+        update: { type: string, maxLength: 15000000 }
+        clientId: { type: string, maxLength: 100 }
+    SyncResult:
+      type: object
+      required: [savedAt]
+      properties:
+        savedAt: { type: string }
+    PresenceInput:
+      type: object
+      required: [clientId]
+      properties:
+        clientId: { type: string, maxLength: 100 }
+        x: { type: number }
+        y: { type: number }
+        pageId: { type: [string, "null"] }
+    ShareInput:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, maxLength: 128 }
+    Runtime:
+      type: object
+      required: [language, version]
+      properties:
+        language: { type: string }
+        version: { type: string }
+    RunnerStatus:
+      type: object
+      required: [available, runtimes, message]
+      properties:
+        available: { type: boolean }
+        message: { type: string }
+        runtimes:
+          type: array
+          items: { $ref: "#/components/schemas/Runtime" }
+    RunInput:
+      type: object
+      required: [notebookId, elementId, source, language, filename, stdin]
+      properties:
+        notebookId: { type: string }
+        elementId: { type: string }
+        source: { type: string, maxLength: 100000 }
+        language: { type: string, maxLength: 50 }
+        filename: { type: string, maxLength: 100 }
+        stdin: { type: string, maxLength: 100000 }
+    RunResult:
+      type: object
+      required: [stdout, stderr, exitCode, timeMs]
+      properties:
+        stdout: { type: string }
+        stderr: { type: string }
+        exitCode: { type: integer }
+        timeMs: { type: number }
+    GenerationInput:
+      type: object
+      required: [notebookId, prompt]
+      properties:
+        notebookId: { type: string }
+        prompt: { type: string, minLength: 1, maxLength: 2000 }
+        previousHtml: { type: string, maxLength: 200000 }
+    GeneratedElement:
+      type: object
+      required: [id, title, prompt, description, html, specVersion, createdAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        prompt: { type: string }
+        description: { type: string }
+        html: { type: string }
+        specVersion: { type: integer }
+        createdAt: { type: string }
+    AccessInput:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+    AccessEntry:
+      type: object
+      required: [email, createdAt]
+      properties:
+        email: { type: string }
+        createdAt: { type: string }
+    UploadUrlRequest:
+      type: object
+      required: [name, size, contentType, notebookId, hash]
+      properties:
+        name: { type: string, minLength: 1 }
+        size: { type: integer, minimum: 1, maximum: 10485760 }
+        contentType: { type: string, enum: [image/png, image/jpeg, image/webp, image/gif] }
+        notebookId: { type: string }
+        hash: { type: string, pattern: "^[a-f0-9]{64}$" }
+    UploadUrlResponse:
+      type: object
+      required: [uploadURL, objectPath]
+      properties:
+        uploadURL: { type: string }
+        objectPath: { type: string }
