@@ -1,8 +1,8 @@
 import { borderInset } from './tools';
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef } from 'react';
 import { Code2, FunctionSquare, Sparkles, ImageOff } from 'lucide-react';
 import type { ComataElement } from '@/lib/notebook';
-import { bboxOf, inkPath, isLine, pointsBounds } from '@/lib/geometry';
+import { bboxOf, canRotate, inkPath, isLine, pointsBounds } from '@/lib/geometry';
 import { RichText } from '@/components/rich-text';
 import { CodeElement } from './CodeElement';
 import { MathElement } from './MathElement';
@@ -20,12 +20,23 @@ type Props = {
   defaultInk: string;
   onTextChange?: (id: string, text: string) => void;
   onEditEnd?: (id: string) => void;
+  onHeightChange?: (id: string, height: number) => void;
 };
 
-function TextBody({ el, editing, defaultInk, onTextChange, onEditEnd }: Props) {
+function TextBody({ el, editing, defaultInk, onTextChange, onEditEnd, onHeightChange }: Props) {
   const p = el.payload ?? {};
   const sticky = el.kind === 'sticky';
   const ref = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = editing ? ref.current : textRef.current;
+    if (!node) return;
+    const pad = sticky ? 36 : 8;
+    if (editing) node.style.height = '0px';
+    const height = Math.ceil(node.scrollHeight + pad);
+    if (editing) node.style.height = `${Math.max(el.h - pad, height - pad)}px`;
+    if (height > el.h + 1) onHeightChange?.(el.id, height);
+  }, [editing, el.w, el.h, p.text, p.fontSize, p.bold, p.italic, onHeightChange, sticky, el.id]);
   useEffect(() => {
     if (editing && ref.current) {
       ref.current.focus();
@@ -47,7 +58,7 @@ function TextBody({ el, editing, defaultInk, onTextChange, onEditEnd }: Props) {
   const fill = sticky ? (p.fill ?? STICKY_FILL) : p.fill && p.fill !== 'transparent' ? p.fill : undefined;
   return (
     <div
-      className="flex h-full w-full overflow-hidden"
+      className="flex min-h-full w-full overflow-visible"
       style={{
         background: fill,
         padding: sticky ? 18 : 4,
@@ -69,12 +80,12 @@ function TextBody({ el, editing, defaultInk, onTextChange, onEditEnd }: Props) {
             if (e.key === 'Escape') (e.target as HTMLTextAreaElement).blur();
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          className="h-full w-full resize-none border-0 bg-transparent p-0 outline-none placeholder:opacity-40"
+          className="w-full shrink-0 resize-none overflow-hidden border-0 bg-transparent p-0 outline-none placeholder:opacity-40"
           style={{ ...style, pointerEvents: 'auto', caretColor: '#ec5a3b' }}
           data-testid={`input-text-${el.id}`}
         />
       ) : (
-        <div className="w-full whitespace-pre-wrap break-words" style={style}>
+        <div ref={textRef} className="w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={style}>
           {p.text ? <RichText text={p.text} /> : <span style={{ opacity: 0.35 }}>{sticky ? 'New note' : 'Text'}</span>}
         </div>
       )}
@@ -206,7 +217,7 @@ export const ElementView = memo(function ElementView(props: Props) {
         width: b.w,
         height: b.h,
         zIndex: rank,
-        transform: el.rotation && !isLine(el) ? `rotate(${el.rotation}deg)` : undefined,
+        transform: canRotate(el) && el.rotation && !isLine(el) ? `rotate(${el.rotation}deg)` : undefined,
         pointerEvents: interactive || props.editing ? 'auto' : 'none',
         visibility: hidden ? 'hidden' : undefined,
       }}

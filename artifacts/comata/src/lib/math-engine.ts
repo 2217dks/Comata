@@ -27,6 +27,7 @@ const FUNCTIONS = new Set([
 const CONSTANTS = new Set(['pi', 'e', 'PI', 'E', 'tau', 'phi']);
 
 export type Compiled = {
+  kind: 'explicit' | 'implicit';
   fn: (scope: Record<string, number>) => number;
   params: string[];
   tex: string;
@@ -43,12 +44,23 @@ export function stripLhs(expr: string) {
  * property access, no function definitions.
  */
 export function compileExpression(expr: string, mode: '2d' | '3d'): Compiled {
-  const rhs = stripLhs(expr).replace(/\bln\(/g, 'log(');
-  if (!rhs.trim()) throw new Error('Type an expression');
-  if (rhs.length > 400) throw new Error('Expression too long');
-  const node: MathNode = parse(rhs);
+  const input = expr.trim().replace(/\bln\s*\(/g, 'log(');
+  if (!input) throw new Error('Type an expression');
+  if (input.length > 400) throw new Error('Expression too long');
+  const sides = input.split('=');
+  if (sides.length > 2 || sides.some(s => !s.trim())) throw new Error('Use one equation with expressions on both sides');
+  const dependent = mode === '2d' ? 'y' : 'z';
+  const rhs = sides.at(-1)!;
+  const rhsNode = parse(rhs);
+  let referencesDependent = false;
+  rhsNode.traverse(n => { if (n.type === 'SymbolNode' && (n as unknown as { name: string }).name === dependent) referencesDependent = true; });
+  const lhs = sides[0].trim();
+  const functionAssignment = sides.length === 2 && (mode === '2d' ? /^[a-zA-Z]\s*\(\s*x\s*\)$/ : /^[a-zA-Z]\s*\(\s*x\s*,\s*y\s*\)$/).test(lhs);
+  const explicit = sides.length === 1 ? !referencesDependent : (lhs === dependent || functionAssignment) && !referencesDependent;
+  const expression = explicit ? rhs : sides.length === 2 ? `(${functionAssignment ? dependent : sides[0]})-(${rhs})` : input;
+  const node: MathNode = explicit ? rhsNode : parse(expression);
   const params = new Set<string>();
-  const indep = mode === '3d' ? ['x', 'y'] : ['x'];
+  const indep = mode === '3d' ? (explicit ? ['x', 'y'] : ['x', 'y', 'z']) : (explicit ? ['x'] : ['x', 'y']);
   node.traverse((n: MathNode, _path: string, parent: MathNode | null) => {
     switch (n.type) {
       case 'OperatorNode':
@@ -65,7 +77,6 @@ export function compileExpression(expr: string, mode: '2d' | '3d'): Compiled {
         if (parent && parent.type === 'FunctionNode' && (parent as unknown as { fn: MathNode }).fn === n) return;
         if (CONSTANTS.has(name) || indep.includes(name)) return;
         if (!/^[a-zA-Z][a-zA-Z0-9_]{0,7}$/.test(name)) throw new Error(`Invalid name "${name}"`);
-        if (mode === '2d' && name === 'y') throw new Error('Use x as the variable');
         params.add(name);
         return;
       }
@@ -75,11 +86,16 @@ export function compileExpression(expr: string, mode: '2d' | '3d'): Compiled {
   });
   const code = node.compile();
   const tex = (() => {
-    try { return node.toTex({ parenthesis: 'keep' }); } catch { return rhs; }
+    try {
+      if (sides.length === 2) return `${parse(sides[0]).toTex({ parenthesis: 'keep' })} = ${rhsNode.toTex({ parenthesis: 'keep' })}`;
+      const expressionTex = node.toTex({ parenthesis: 'keep' });
+      return explicit ? `${dependent} = ${expressionTex}` : `${expressionTex} = 0`;
+    } catch { return input; }
   })();
   return {
+    kind: explicit ? 'explicit' : 'implicit',
     fn: (scope) => {
-      const v = code.evaluate({ pi: Math.PI, e: Math.E, tau: Math.PI * 2, phi: 1.6180339887, ...scope });
+      const v = code.evaluate({ pi: Math.PI, PI: Math.PI, e: Math.E, E: Math.E, tau: Math.PI * 2, phi: 1.6180339887, ...scope });
       return typeof v === 'number' ? v : Number(v);
     },
     params: [...params],

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Eye, EyeOff, Plus, RotateCcw, Trash2, Box as BoxIcon, LineChart, Crosshair } from 'lucide-react';
@@ -7,6 +7,7 @@ import { compileExpression, PLOT_COLORS, type Compiled } from '@/lib/math-engine
 import { TexInline } from '@/components/rich-text';
 import { useBoard } from './board-context';
 import { cn } from '@/lib/utils';
+import { contour2D, implicitSurface } from '@/lib/implicit-plot';
 
 type Expr = { id: string; expression: string; color: string; visible: boolean };
 
@@ -29,7 +30,7 @@ function useCompiled(exprs: Expr[], drafts: Record<string, string>, mode: '2d' |
   }, [exprs, drafts, mode]);
 }
 
-function Plot2D({ exprs, compiled, scope, interactive, dark }: {
+export function Plot2D({ exprs, compiled, scope, interactive, dark }: {
   exprs: Expr[]; compiled: Record<string, { compiled: Compiled | null }>; scope: Record<string, number>; interactive: boolean; dark: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -38,9 +39,10 @@ function Plot2D({ exprs, compiled, scope, interactive, dark }: {
   const [size, setSize] = useState({ w: 300, h: 200 });
   const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
+    setSize({ w: el.clientWidth, h: el.clientHeight });
     const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
     ro.observe(el);
     return () => ro.disconnect();
@@ -84,6 +86,12 @@ function Plot2D({ exprs, compiled, scope, interactive, dark }: {
       if (!e.visible || !c) continue;
       ctx.strokeStyle = e.color; ctx.lineWidth = 2.5; ctx.lineJoin = 'round';
       ctx.beginPath();
+      if (c.kind === 'implicit') {
+        const lines = contour2D((x, y) => c.fn({ ...scope, x, y }), { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, Math.max(2, Math.ceil(size.w / 7)), Math.max(2, Math.ceil(size.h / 7)));
+        for (const [a, b] of lines) { ctx.moveTo(toSx(a[0]), toSy(a[1])); ctx.lineTo(toSx(b[0]), toSy(b[1])); }
+        ctx.stroke();
+        continue;
+      }
       let pen = false;
       let prevY = 0;
       for (let px = 0; px <= size.w; px += 1) {
@@ -139,7 +147,7 @@ function Plot2D({ exprs, compiled, scope, interactive, dark }: {
   );
 }
 
-function Plot3D({ exprs, compiled, scope, interactive, dark }: {
+export function Plot3D({ exprs, compiled, scope, interactive, dark }: {
   exprs: Expr[]; compiled: Record<string, { compiled: Compiled | null }>; scope: Record<string, number>; interactive: boolean; dark: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -210,6 +218,16 @@ function Plot3D({ exprs, compiled, scope, interactive, dark }: {
     for (const e of exprs) {
       const cc = compiled[e.id]?.compiled;
       if (!e.visible || !cc) continue;
+      if (cc.kind === 'implicit') {
+        const vertices = implicitSurface((x, y, z) => cc.fn({ ...scope, x, y, z }));
+        // three.js uses vertical Y; notebooks use vertical mathematical Z.
+        for (let i = 0; i < vertices.length; i += 3) [vertices[i + 1], vertices[i + 2]] = [vertices[i + 2], vertices[i + 1]];
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+        geo.computeVertexNormals();
+        c.group.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: e.color, side: THREE.DoubleSide, roughness: 0.65 })));
+        continue;
+      }
       const geo = new THREE.PlaneGeometry(R * 2, R * 2, N, N);
       const pos = geo.attributes.position;
       const colors: number[] = [];
@@ -232,6 +250,8 @@ function Plot3D({ exprs, compiled, scope, interactive, dark }: {
       const wire = new THREE.LineSegments(new THREE.WireframeGeometry(geo), new THREE.LineBasicMaterial({ color: dark ? 0xffffff : 0x1d2638, transparent: true, opacity: 0.08 }));
       c.group.add(wire);
     }
+    // Render the rebuilt surface now rather than exposing an empty first frame.
+    c.renderer.render(c.scene, c.camera);
   }, [exprs, compiled, scope, dark]);
 
   if (failed) return <div className="grid h-full place-items-center text-xs text-muted-foreground">WebGL is unavailable in this browser.</div>;
@@ -294,7 +314,7 @@ export const MathElement = memo(function MathElement({ el, interactive }: { el: 
     >
       <div className={cn('flex w-[38%] min-w-[150px] max-w-[260px] flex-col border-r text-xs', board.dark ? 'border-white/10' : 'border-[#1d2638]/10')}>
         <div className="flex items-center justify-between px-2.5 py-1.5">
-          <span className="font-mono text-[10px] uppercase tracking-[.18em] opacity-50">{mode === '3d' ? 'z = f(x, y)' : 'y = f(x)'}</span>
+          <span className="font-mono text-[10px] uppercase tracking-[.18em] opacity-50">{mode === '3d' ? '3D · equations' : '2D · equations'}</span>
           {editable && (
             <button
               type="button"
@@ -335,7 +355,7 @@ export const MathElement = memo(function MathElement({ el, interactive }: { el: 
                     />
                   ) : (
                     <span className="min-w-0 flex-1 truncate">
-                      {st?.compiled ? <TexInline tex={(mode === '3d' ? 'z=' : 'y=') + st.compiled.tex} /> : <code>{text}</code>}
+                      {st?.compiled ? <TexInline tex={st.compiled.tex} /> : <code>{text}</code>}
                     </span>
                   )}
                   {editable && exprs.length > 1 && (

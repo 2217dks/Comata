@@ -15,6 +15,7 @@ A collaborative STEM teaching notebook: infinite canvases and presentation pages
 The original specifications are in `attached_assets/`. Read IDEA for the vision, the numbered ADRs for settled decisions, and interaction-rules for pointer and presentation behavior.
 
 **Newer ADRs and updated interaction rules override stale checklist entries.**
+The later user correction list in `attached_assets/Pasted-1-Canvas-Interactions-Transformations-1-1-Arrow-Rotatio_1793961362394.txt` overrides conflicting original interaction rules: code, math and custom elements never rotate, and double-clicking empty canvas must not create a sticky note.
 In particular: no frames, no follow mode, presentation uses separate 1920×1080 page coordinate spaces, and present playback is local. Stdin and run results are private and ephemeral, not shared, stored, or exported.
 
 The user approved adapting the services to this environment rather than keeping the original Supabase/Liveblocks/Better-Auth topology. This is an architecture adaptation, not permission to reduce the specified notebook behavior.
@@ -46,6 +47,7 @@ The user approved adapting the services to this environment rather than keeping 
 - The public home is an explicitly local interactive demo. Signed-in users use persisted notebooks; do not confuse demo persistence with shared notebook storage.
 - API logging uses pino and must never include code input/output, API credentials, or SDK request headers.
 - Custom iframe CSP must be injected before widget content, with `sandbox="allow-scripts"` and no `allow-same-origin`.
+- Generated widgets use the bundled `window.Comata` toolkit (native plots and CodeMirror), not external imports or assumed library globals. Keep the generation prompt's tool contract consistent with the isolated runtime. Never expose auth, notebook state or server execution to the frame.
 - The three editor system modules `lib/notebook.ts`, `lib/format.ts`, and `lib/uploads.ts` are shared entry points for synchronization, portability, and images.
 
 ## Verification boundaries

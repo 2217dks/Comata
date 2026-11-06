@@ -6,6 +6,9 @@ export type Camera = { ox: number; oy: number; zoom: number };
 
 export const PAGE_W = 1920;
 export const PAGE_H = 1080;
+export function canRotate(el: Pick<ComataElement, 'kind'>) {
+  return !['code', 'math', 'custom'].includes(el.kind);
+}
 
 export function isLine(el: ComataElement) {
   return el.kind === 'shape' && (el.payload?.shape === 'line' || el.payload?.shape === 'arrow');
@@ -33,7 +36,7 @@ export function rotatePt(p: Pt, c: Pt, deg: number): Pt {
 /** Axis-aligned bounds of a possibly rotated element. */
 export function aabbOf(el: ComataElement): Box {
   const b = bboxOf(el);
-  if (!el.rotation || isLine(el)) return b;
+  if (!canRotate(el) || !el.rotation || isLine(el)) return b;
   const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
   const pts = [
     { x: b.x, y: b.y },
@@ -86,7 +89,7 @@ export function hitTest(el: ComataElement, p: Pt, zoom: number): boolean {
   }
   const b = bboxOf(el);
   const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
-  const local = el.rotation ? rotatePt(p, c, -el.rotation) : p;
+  const local = canRotate(el) && el.rotation ? rotatePt(p, c, -el.rotation) : p;
   return pointInBox(local, b);
 }
 

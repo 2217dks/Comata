@@ -1,12 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { EditorView } from '@codemirror/view';
-import { python } from '@codemirror/lang-python';
-import { javascript } from '@codemirror/lang-javascript';
-import { java } from '@codemirror/lang-java';
-import { cpp } from '@codemirror/lang-cpp';
-import { go } from '@codemirror/lang-go';
-import { rust } from '@codemirror/lang-rust';
+import { codeLanguage as langExt, lightTheme, darkTheme } from '@/lib/code-editor';
 import { Play, Loader2, Minus, Plus, X, Lock } from 'lucide-react';
 import { useListRuns } from './use-runtimes';
 import { useRunCode } from '@workspace/api-client-react';
@@ -16,37 +11,6 @@ import { useBoard, LANGUAGES, extFor } from './board-context';
 import { runLock, useRunLock } from '@/lib/run-lock';
 import { errorMessage, errorStatus, retryAfterSeconds } from '@/lib/api-errors';
 import { cn } from '@/lib/utils';
-
-function langExt(lang: string) {
-  switch (lang) {
-    case 'python': return python();
-    case 'javascript': return javascript();
-    case 'typescript': return javascript({ typescript: true });
-    case 'java': return java();
-    case 'c':
-    case 'cpp': return cpp();
-    case 'go': return go();
-    case 'rust': return rust();
-    default: return [];
-  }
-}
-
-const lightTheme = EditorView.theme({
-  '&': { color: '#1d2638', backgroundColor: 'transparent' },
-  '.cm-gutters': { backgroundColor: 'transparent', color: '#a39b88', border: 'none' },
-  '.cm-activeLine': { backgroundColor: 'rgba(236,90,59,.06)' },
-  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#ec5a3b' },
-  '.cm-cursor': { borderLeftColor: '#ec5a3b', borderLeftWidth: '2px' },
-  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'rgba(95,191,178,.25) !important' },
-});
-const darkTheme = EditorView.theme({
-  '&': { color: '#e9e6da', backgroundColor: 'transparent' },
-  '.cm-gutters': { backgroundColor: 'transparent', color: '#5d6679', border: 'none' },
-  '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,.04)' },
-  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#f08a6b' },
-  '.cm-cursor': { borderLeftColor: '#f08a6b', borderLeftWidth: '2px' },
-  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { backgroundColor: 'rgba(95,191,178,.3) !important' },
-}, { dark: true });
 
 type Props = { el: ComataElement; interactive: boolean };
 
@@ -120,17 +84,12 @@ export const CodeElement = memo(function CodeElement({ el, interactive }: Props)
     <div
       className={cn(
         'flex h-full w-full flex-col overflow-hidden rounded-xl border shadow-[0_10px_30px_-18px_rgba(29,38,56,.5)]',
-        board.dark ? 'border-white/10 bg-[#111826]' : 'border-[#1d2638]/12 bg-[#fffdf7]',
+        board.dark ? 'border-white/10 bg-[#111826] text-[#eef0e6]' : 'border-[#1d2638]/12 bg-[#fffdf7] text-[#1d2638]',
       )}
       data-testid={`code-element-${el.id}`}
       style={{ width: `${100 / scale}%`, height: `${100 / scale}%`, transform: `scale(${scale})`, transformOrigin: 'top left' }}
     >
       <div className={cn('flex items-center gap-2 px-3 py-1.5 border-b text-xs', board.dark ? 'border-white/10' : 'border-[#1d2638]/10')}>
-        <span className="flex gap-1">
-          <i className="h-2 w-2 rounded-full bg-[#ec5a3b]" />
-          <i className="h-2 w-2 rounded-full bg-[#f5cf55]" />
-          <i className="h-2 w-2 rounded-full bg-[#5fbfb2]" />
-        </span>
         {editable ? (
           <input
             value={filename}
@@ -197,7 +156,7 @@ export const CodeElement = memo(function CodeElement({ el, interactive }: Props)
         <span className="ml-auto opacity-40">private to you</span>
       </div>
       {activeTab === 'input' && (
-        <div className={cn('border-t px-3 py-2', board.dark ? 'border-white/10' : 'border-[#1d2638]/10')}>
+        <div className={cn('shrink-0 border-t px-3 py-2', board.dark ? 'border-white/10 bg-[#111826] text-[#eef0e6]' : 'border-[#1d2638]/10 bg-[#fffdf7] text-[#1d2638]')}>
           <div className="mb-1 text-[10px] uppercase tracking-[.16em] opacity-50">stdin · only you see this</div>
           <textarea
             value={stdin}
@@ -210,7 +169,7 @@ export const CodeElement = memo(function CodeElement({ el, interactive }: Props)
         </div>
       )}
       {activeTab !== 'input' && (
-        <div className={cn('min-h-[62px] max-h-[32%] overflow-auto border-t px-3 py-2 font-mono text-xs', board.dark ? 'border-white/10 bg-black/30' : 'border-[#1d2638]/10 bg-[#1d2638] text-[#eef0e6]')} onWheel={(e) => e.stopPropagation()}>
+        <div className={cn('min-h-[62px] max-h-[32%] shrink-0 overflow-auto border-t px-3 py-2 font-mono text-xs', board.dark ? 'border-white/10 bg-[#111826] text-[#eef0e6]' : 'border-[#1d2638]/10 bg-[#fffdf7] text-[#1d2638]')} onWheel={(e) => e.stopPropagation()}>
           <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-[.16em] opacity-60">
             <span data-testid={`text-run-status-${el.id}`}>
                {runError ? 'error' : result ? `exit ${result.exitCode} · ${result.timeMs.toFixed(0)} ms` : 'not run yet'}
@@ -219,7 +178,7 @@ export const CodeElement = memo(function CodeElement({ el, interactive }: Props)
               <X className="h-3 w-3" />
             </button>
           </div>
-          {activeTab === 'error' ? <pre className="whitespace-pre-wrap text-[#ff9d84]">{runError || result?.stderr || 'No errors.'}</pre> : <pre className="whitespace-pre-wrap" data-testid={`text-stdout-${el.id}`}>{result?.stdout || (result ? '(no output)' : 'Your output will appear here.')}</pre>}
+          {activeTab === 'error' ? <pre className={cn('whitespace-pre-wrap', (runError || result?.stderr) && (board.dark ? 'text-[#ff9d84]' : 'text-[#a52e20]'))}>{runError || result?.stderr || 'No errors.'}</pre> : <pre className="whitespace-pre-wrap" data-testid={`text-stdout-${el.id}`}>{result?.stdout || (result ? '(no output)' : 'Your output will appear here.')}</pre>}
         </div>
       )}
     </div>

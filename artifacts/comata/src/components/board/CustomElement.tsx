@@ -3,14 +3,13 @@ import { AlertTriangle, RefreshCw, Sparkles, PencilLine } from 'lucide-react';
 import type { ComataElement } from '@/lib/notebook';
 import { useBoard } from './board-context';
 import { cn } from '@/lib/utils';
+import { WIDGET_BOOTSTRAP as BOOT } from '@/widgets/bootstrap';
 
 const CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'";
 
-const BOOT = `<script>(function(){var P=function(m){try{parent.postMessage(Object.assign({__comata:1},m),'*')}catch(e){}};window.addEventListener('error',function(e){P({type:'error',message:String(e.message||'Script error')})});window.addEventListener('unhandledrejection',function(e){P({type:'error',message:String(e.reason)})});window.addEventListener('load',function(){P({type:'ready'})});})();</script>`;
-
-export function buildSrcDoc(html: string) {
-  const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}">${BOOT}`;
+export function buildSrcDoc(html: string, toolkit = '') {
+  const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}">${BOOT}${toolkit ? `<script>${toolkit.replace(/<\/script/gi, '<\\/script')}</script>` : ''}`;
   // Strip any author-supplied CSP/base tags so ours is authoritative.
   const clean = html.replace(/<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*>/gi, '').replace(/<base[^>]*>/gi, '');
   // The policy must precede EVERY author-provided token, including malformed
@@ -28,16 +27,35 @@ export const CustomElement = memo(function CustomElement({ el, interactive }: { 
   const [frameError, setFrameError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [prompt, setPrompt] = useState<string>(p.prompt ?? '');
-  const srcDoc = useMemo(() => (html ? buildSrcDoc(html) : ''), [html]);
+  const [toolkit, setToolkit] = useState<string | null>(null);
+  useEffect(() => {
+    if (!html) return;
+    let live = true;
+    import('virtual:comata-widget-runtime').then(module => { if (live) setToolkit(module.default); })
+      .catch(() => { if (live) { setFrameState('error'); setFrameError('The built-in widget toolkit could not load. Please reload.'); } });
+    return () => { live = false; };
+  }, [html]);
+  const srcDoc = useMemo(() => (html && toolkit !== null ? buildSrcDoc(html, toolkit) : ''), [html, toolkit]);
   const own = !!board.profileId && p.generatorId === board.profileId && board.canEdit && board.canGenerate;
 
   useEffect(() => {
+    if (!srcDoc) return;
     setFrameState('loading');
     setFrameError(null);
     const onMsg = (e: MessageEvent) => {
       if (!frameRef.current || e.source !== frameRef.current.contentWindow) return;
       const d = e.data;
       if (!d || d.__comata !== 1) return;
+      if ((d.type === 'canvas-zoom' || d.type === 'canvas-contextmenu') && Number.isFinite(d.x) && Number.isFinite(d.y)) {
+        const frame = frameRef.current;
+        const r = frame.getBoundingClientRect();
+        frame.dispatchEvent(new CustomEvent(d.type === 'canvas-zoom' ? 'comata:zoom' : 'comata:contextmenu', { bubbles: true, detail: {
+          factor: Number.isFinite(d.factor) ? Math.max(0.5, Math.min(2, d.factor)) : 1,
+          reset: d.reset === true,
+          clientX: r.left + d.x * r.width / (frame.clientWidth || 1),
+          clientY: r.top + d.y * r.height / (frame.clientHeight || 1),
+        } }));
+      }
       if (d.type === 'ready') setFrameState((s) => (s === 'error' ? s : 'ready'));
       if (d.type === 'error') { setFrameState('error'); setFrameError(String(d.message).slice(0, 300)); }
     };
@@ -119,7 +137,7 @@ export const CustomElement = memo(function CustomElement({ el, interactive }: { 
       </div>
       {editing && <div className="border-b px-3 pb-2">{promptEditor}</div>}
       <div className="relative min-h-0 flex-1">
-        <iframe
+        {srcDoc && <iframe
           ref={frameRef}
           title={p.title || 'Generated widget'}
           sandbox="allow-scripts"
@@ -127,11 +145,12 @@ export const CustomElement = memo(function CustomElement({ el, interactive }: { 
           referrerPolicy="no-referrer"
           className="h-full w-full border-0 bg-white"
           style={{ pointerEvents: interactive ? 'auto' : 'none' }}
-        />
+        />}
         {frameState === 'loading' && <div className="shimmer absolute inset-0 bg-muted/60" />}
         {frameState === 'error' && (
           <div className="absolute inset-x-2 bottom-2 rounded-lg bg-[#1d2638] px-2.5 py-1.5 text-[11px] text-[#ffd9cc]" data-testid={`text-widget-error-${el.id}`}>
             Widget error: {frameError}
+            {own && interactive && <button type="button" className="ml-2 underline" onClick={() => board.onRegenerate(el, `${p.prompt ?? ''}\nRepair the previous widget. Runtime error: ${frameError}. Use the documented Comata toolkit APIs.`)}>Repair widget</button>}
           </div>
         )}
       </div>

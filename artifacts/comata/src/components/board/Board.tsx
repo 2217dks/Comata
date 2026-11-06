@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { ComataElement, useNotebookDoc } from '@/lib/notebook';
 import { uploadImage } from '@/lib/uploads';
 import {
-  PAGE_W, PAGE_H, aabbOf, bboxOf, boxesTouch, defaultInkFor, hitTest, inkPath, isDarkSurface, isLine,
+  PAGE_W, PAGE_H, aabbOf, bboxOf, boxesTouch, canRotate, defaultInkFor, hitTest, inkPath, isDarkSurface, isLine,
   lassoHits, pointInBox, pointsBounds, rotatePt, screenToWorld, surfaceColor, unionBox, worldToScreen,
   type Box, type Camera, type Pt,
 } from '@/lib/geometry';
@@ -84,6 +84,14 @@ export function Board(props: BoardProps) {
   const [genOpen, setGenOpen] = useState(false);
   const [presentTool, setPresentTool] = useState<'interact' | 'pen' | 'highlighter'>('interact');
   const [vp, setVp] = useState({ w: 1000, h: 700 });
+  useEffect(() => {
+    if (!menu) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!(event.target as Element).closest('[data-testid="context-menu"]')) setMenu(null);
+    };
+    document.addEventListener('pointerdown', dismiss, true);
+    return () => document.removeEventListener('pointerdown', dismiss, true);
+  }, [menu]);
 
   const ix = useRef<Interaction>({ type: 'idle' });
   const camRef = useRef(cam); camRef.current = cam;
@@ -173,6 +181,14 @@ export function Board(props: BoardProps) {
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       const t = e.target as HTMLElement;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (!presenting) {
+          const r = el.getBoundingClientRect();
+          zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+        }
+        return;
+      }
       if (t.closest('[data-element-id]')) return; // interactive element owns it
       e.preventDefault();
       if (presenting) return;
@@ -180,9 +196,47 @@ export function Board(props: BoardProps) {
       if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
       else setCam((c) => ({ ...c, ox: c.ox - e.deltaX, oy: c.oy - e.deltaY }));
     };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [presenting, zoomAt]);
+    // Capture before CodeMirror, graphs, and output panes stop propagation.
+    el.addEventListener('wheel', onWheel, { passive: false, capture: true });
+    let previousScale = 1;
+    const gesture = (e: Event) => {
+      e.preventDefault();
+      const g = e as Event & { scale?: number; clientX?: number; clientY?: number };
+      if (e.type === 'gesturestart') previousScale = 1;
+      const scale = g.scale || 1;
+      const r = el.getBoundingClientRect();
+      if (!presenting) zoomAt(scale / previousScale, (g.clientX ?? r.left + r.width / 2) - r.left, (g.clientY ?? r.top + r.height / 2) - r.top);
+      previousScale = scale;
+    };
+    const widgetZoom = (e: Event) => {
+      const { factor, clientX, clientY, reset } = (e as CustomEvent).detail;
+      const r = el.getBoundingClientRect();
+      if (!presenting) {
+        if (reset) setCam(c => { const w = screenToWorld(c, r.width / 2, r.height / 2); return { zoom: 1, ox: r.width / 2 - w.x, oy: r.height / 2 - w.y }; });
+        else zoomAt(factor, clientX - r.left, clientY - r.top);
+      }
+    };
+    const widgetMenu = (e: Event) => {
+      if (presenting || !canEdit) return;
+      const { clientX, clientY } = (e as CustomEvent).detail;
+      const id = (e.target as Element).closest('[data-element-id]')?.getAttribute('data-element-id');
+      if (!id) return;
+      if (!selRef.current.includes(id)) setSelected([id]);
+      const r = el.getBoundingClientRect();
+      setMenu({ x: Math.max(4, Math.min(clientX - r.left, r.width - 224)), y: Math.max(4, Math.min(clientY - r.top, r.height - 380)), onElement: true });
+    };
+    el.addEventListener('comata:zoom', widgetZoom);
+    el.addEventListener('comata:contextmenu', widgetMenu);
+    el.addEventListener('gesturestart', gesture, { passive: false });
+    el.addEventListener('gesturechange', gesture, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel, true);
+      el.removeEventListener('comata:zoom', widgetZoom);
+      el.removeEventListener('comata:contextmenu', widgetMenu);
+      el.removeEventListener('gesturestart', gesture);
+      el.removeEventListener('gesturechange', gesture);
+    };
+  }, [presenting, canEdit, zoomAt]);
 
   // ---------- helpers ----------
   const maxZ = () => visRef.current.reduce((m, e) => Math.max(m, e.z), 0);
@@ -456,6 +510,8 @@ export function Board(props: BoardProps) {
         return;
       }
       case 'rotate': {
+        const element = byIdRef.current.get(cur.id);
+        if (!element || !canRotate(element)) return;
         let deg = (Math.atan2(w.y - cur.center.y, w.x - cur.center.x) * 180) / Math.PI + 90;
         if (e.shiftKey) deg = Math.round(deg / 15) * 15;
         deg = ((deg % 360) + 360) % 360;
@@ -479,7 +535,8 @@ export function Board(props: BoardProps) {
       const o = [...cur.origins.values()][0];
       const b = bboxOf(o);
       const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
-      const lp = rotatePt(w, c, -(o.rotation || 0));
+      const rotation = canRotate(o) ? o.rotation || 0 : 0;
+      const lp = rotatePt(w, c, -rotation);
       const lx = lp.x - c.x, ly = lp.y - c.y;
       let l = -b.w / 2, r = b.w / 2, t = -b.h / 2, bt = b.h / 2;
       if (hx === -1) l = Math.min(lx, r - MIN);
@@ -493,7 +550,7 @@ export function Board(props: BoardProps) {
         if (hy === -1) t = bt - nh; else bt = t + nh;
       }
       const nw = r - l, nh = bt - t;
-      const lc = rotatePt({ x: c.x + (l + r) / 2, y: c.y + (t + bt) / 2 }, c, o.rotation || 0);
+      const lc = rotatePt({ x: c.x + (l + r) / 2, y: c.y + (t + bt) / 2 }, c, rotation);
       nb.patchElement(o.id, { x: lc.x - nw / 2, y: lc.y - nh / 2, w: nw, h: nh });
       return;
     }
@@ -613,21 +670,19 @@ export function Board(props: BoardProps) {
       else if (INTERACTIVE_KINDS.has(hit.kind)) { setSelected([hit.id]); setEnteredId(hit.id); }
       return;
     }
-    commitCreated(makeShell('sticky', { x: w.x - 120, y: w.y - 120, w: 240, h: 240 }, {
-      text: '', color: '#2b2414', fontSize: defaults.sticky.fontSize, bold: false, italic: false, align: 'left', verticalAlign: 'top', fill: defaults.sticky.fill ?? STICKY_FILL,
-    }), { edit: true });
   };
 
   const onContextMenu = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('[data-element-id]') || (e.target as HTMLElement).closest('[data-chrome]')) return;
+    if ((e.target as HTMLElement).closest('[data-chrome]')) return;
     e.preventDefault();
     if (presentLocked || !canEdit) return;
     const s = localPt(e);
     const w = screenToWorld(camRef.current, s.x, s.y);
-    const hit = topHit(w);
+    const targetId = (e.target as HTMLElement).closest('[data-element-id]')?.getAttribute('data-element-id');
+    const hit = targetId ? byIdRef.current.get(targetId) : topHit(w);
     if (hit && !selRef.current.includes(hit.id)) setSelected([hit.id]);
     const sb = selRef.current.length > 1 ? selBox() : null;
-    setMenu({ x: s.x, y: s.y, onElement: !!hit || !!(sb && pointInBox(w, sb)) });
+    setMenu({ x: Math.max(4, Math.min(s.x, vp.w - 224)), y: Math.max(4, Math.min(s.y, vp.h - 380)), onElement: !!hit || !!(sb && pointInBox(w, sb)) });
   };
 
   const startHandle = (e: React.PointerEvent, v: Interaction) => {
@@ -659,6 +714,14 @@ export function Board(props: BoardProps) {
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && ['+', '=', '-', '0'].includes(e.key)) {
+        e.preventDefault();
+        if (!presenting) {
+          if (e.key === '0') setCam(c => { const w = screenToWorld(c, vp.w / 2, vp.h / 2); return { zoom: 1, ox: vp.w / 2 - w.x, oy: vp.h / 2 - w.y }; });
+          else zoomAt(e.key === '-' ? 1 / 1.2 : 1.2, vp.w / 2, vp.h / 2);
+        }
+        return;
+      }
       if (isTypingTarget(e.target)) return;
       const mod = e.metaKey || e.ctrlKey;
       const k = e.key.toLowerCase();
@@ -721,9 +784,9 @@ export function Board(props: BoardProps) {
       else if (t) setTool(t);
     };
     const up = (e: KeyboardEvent) => { if (e.key === ' ') setSpaceHeld(false); };
-    window.addEventListener('keydown', down);
+    window.addEventListener('keydown', down, true);
     window.addEventListener('keyup', up);
-    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
+    return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up); };
   });
 
   const goPage = (d: number) => {
@@ -776,7 +839,7 @@ export function Board(props: BoardProps) {
             const p = which === 'start' ? a : b;
             return (
               <div key={which} onPointerDown={(e) => startHandle(e, { type: 'endpoint', id: singleSel.id, which })}
-                className="absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-[#ec5a3b] bg-[#fbf6ea] shadow"
+                className="pointer-events-auto absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-[#ec5a3b] bg-[#fbf6ea] shadow"
                 style={{ left: p.x, top: p.y }} data-testid={`handle-${which}`} />
             );
           })}
@@ -786,7 +849,7 @@ export function Board(props: BoardProps) {
     const single = !!singleSel;
     const box = single ? bboxOf(singleSel!) : selBox();
     if (!box) return null;
-    const rot = single ? singleSel!.rotation || 0 : 0;
+    const rot = single && canRotate(singleSel!) ? singleSel!.rotation || 0 : 0;
     const tl = toS({ x: box.x, y: box.y });
     const W = box.w * cam.zoom, H = box.h * cam.zoom;
     const origins = () => new Map(selection.map((el) => [el.id, { ...el }]));
@@ -806,7 +869,7 @@ export function Board(props: BoardProps) {
               style={{ left: `${(hx + 1) * 50}%`, top: `${(hy + 1) * 50}%`, cursor: hx && hy ? (hx === hy ? 'nwse-resize' : 'nesw-resize') : hx ? 'ew-resize' : 'ns-resize' }}
               data-testid={`handle-resize-${hx}${hy}`} />
           ))}
-          {single && (
+          {single && canRotate(singleSel!) && (
             <>
               <div className="absolute left-1/2 top-[-22px] h-[20px] w-px bg-[#ec5a3b]" />
               <div
@@ -893,7 +956,7 @@ export function Board(props: BoardProps) {
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onDoubleClick={onDoubleClick}
-      onContextMenu={onContextMenu}
+      onContextMenuCapture={onContextMenu}
       onDragOver={(e) => { if (canEdit && !presenting) e.preventDefault(); }}
       onDrop={(e) => {
         if (!canEdit || presenting) return;
@@ -916,6 +979,7 @@ export function Board(props: BoardProps) {
             editing={editingId === el.id}
             defaultInk={defaultInk}
             onTextChange={(id, text) => nb.patchElement(id, { payload: { text } })}
+            onHeightChange={canEdit ? (id, h) => nb.patchElement(id, { h }) : undefined}
             onEditEnd={(id) => {
               setEditingId(null);
               const cur = byIdRef.current.get(id);
@@ -1062,7 +1126,7 @@ function ContextMenu({ x, y, onElement, single, pages, actions, onClose }: {
   );
   return (
     <div data-chrome className="absolute z-30 min-w-[210px] rounded-xl border border-[#1d2638]/10 bg-[#fbf6ea] p-1 text-[#1d2638] shadow-[0_20px_40px_-18px_rgba(29,38,56,.55)] rise"
-      style={{ left: x, top: y }} onPointerDown={(e) => e.stopPropagation()} data-testid="context-menu">
+      style={{ left: x, top: y, maxHeight: 'min(380px, calc(100% - 8px))', overflowY: 'auto' }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} data-testid="context-menu">
       {onElement ? (
         <>
           <Item label="Copy" kbd="Ctrl C" onClick={actions.copy} testId="menu-copy" />
@@ -1075,13 +1139,13 @@ function ContextMenu({ x, y, onElement, single, pages, actions, onClose }: {
           <Item label="Bring to front" kbd="Ctrl ]" onClick={() => actions.z('front')} disabled={!single} testId="menu-front" />
           <Item label="Send to back" kbd="Ctrl [" onClick={() => actions.z('back')} disabled={!single} testId="menu-back" />
           {pages && pages.length > 1 && (
-            <div className="relative" onMouseEnter={() => setSub(true)} onMouseLeave={() => setSub(false)}>
+            <div className="relative">
               <div className="my-1 h-px bg-[#1d2638]/10" />
-              <div className="flex items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] hover:bg-[#1d2638]/[.07]" data-testid="menu-move-to-page">
+              <button type="button" onClick={() => setSub(v => !v)} aria-expanded={sub} className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[13px] hover:bg-[#1d2638]/[.07]" data-testid="menu-move-to-page">
                 Move to page <ChevronRight className="h-3.5 w-3.5" />
-              </div>
+              </button>
               {sub && (
-                <div className="absolute left-full top-0 ml-1 max-h-64 min-w-[110px] overflow-y-auto rounded-xl border border-[#1d2638]/10 bg-[#fbf6ea] p-1 shadow-lg">
+                <div className="ml-2 max-h-40 overflow-y-auto border-l border-[#1d2638]/15 pl-1">
                   {pages.map((p) => (
                     <Item key={p.id} label={`Page ${p.n}`} disabled={p.current} onClick={() => actions.moveTo(p.id)} testId={`menu-move-page-${p.n}`} />
                   ))}

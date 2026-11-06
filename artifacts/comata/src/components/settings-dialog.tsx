@@ -27,7 +27,7 @@ export function SettingsDialog({ open, onOpenChange, notebook }: { open: boolean
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg bg-[#fbf6ea]">
+      <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[85dvh] min-w-0 overflow-y-auto overflow-x-hidden bg-[#fbf6ea] [&>*]:min-w-0">
         <DialogHeader>
           <DialogTitle className="font-display text-2xl">Notebook settings</DialogTitle>
           <DialogDescription>Who can join with a link, and what they can do once inside.</DialogDescription>
@@ -49,9 +49,9 @@ export function SettingsDialog({ open, onOpenChange, notebook }: { open: boolean
             ))}
           </div>
           {notebook.shareRole !== 'disabled' && link ? (
-            <div className="flex items-center gap-2 rounded-xl border border-[#1d2638]/15 bg-white/60 p-1.5 pl-3">
+            <div className="flex min-w-0 max-w-full items-start gap-2 rounded-xl border border-[#1d2638]/15 bg-white/60 p-1.5 pl-3">
               <Link2 className="h-4 w-4 shrink-0 text-[#1d2638]/50" />
-              <span className="min-w-0 flex-1 truncate font-mono text-xs" data-testid="text-share-link">{link}</span>
+              <span className="min-w-0 flex-1 whitespace-normal break-all py-1 font-mono text-xs" data-testid="text-share-link">{link}</span>
               <button
                 type="button"
                 onClick={async () => {
@@ -59,7 +59,7 @@ export function SettingsDialog({ open, onOpenChange, notebook }: { open: boolean
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1600);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#ec5a3b] px-2.5 py-1 text-xs font-semibold text-white active:scale-95"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#ec5a3b] px-2.5 py-1 text-xs font-semibold text-white active:scale-95"
                 data-testid="button-copy-link"
               >
                 {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}{copied ? 'Copied' : 'Copy'}

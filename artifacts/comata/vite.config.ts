@@ -2,6 +2,7 @@ import path from 'path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
+import { build as bundle } from 'esbuild';
 
 import runtimeErrorOverlay from '@replit/vite-plugin-runtime-error-modal';
 
@@ -30,6 +31,21 @@ if (!basePath) {
 export default defineConfig({
   base: basePath,
   plugins: [
+    {
+      name: 'comata-inline-widget-toolkit',
+      resolveId(id) { if (id === 'virtual:comata-widget-runtime') return '\0comata-widget-runtime'; },
+      async load(id) {
+        if (id !== '\0comata-widget-runtime') return;
+        const result = await bundle({
+          entryPoints: [path.resolve(import.meta.dirname, 'src/widgets/runtime.tsx')],
+          tsconfig: path.resolve(import.meta.dirname, 'tsconfig.json'),
+          bundle: true, write: false, format: 'iife', platform: 'browser',
+          target: 'es2022', jsx: 'automatic', minify: true,
+          define: { 'process.env.NODE_ENV': '"production"' },
+        });
+        return `export default ${JSON.stringify(result.outputFiles[0].text)};`;
+      },
+    },
     react(),
     tailwindcss({ optimize: false }),
     runtimeErrorOverlay(),
