@@ -11,8 +11,8 @@ export async function generateWidget(prompt: string, previousHtml?: string, opti
   const deadline = AbortSignal.timeout(120_000);
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = await client.models.generateContent({
-      model: "gemini-2.5-flash",
-      config: { systemInstruction: WIDGET_SYSTEM, maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 0 }, temperature: 0.3, abortSignal: deadline },
+      model: "gemini-3.5-flash-lite",
+      config: { systemInstruction: WIDGET_SYSTEM, maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: "minimal" }, temperature: 0.3, abortSignal: deadline },
       contents: [{
         role: "user",
         parts: [{ text: attempt ? `${request}\nValidation feedback: ${problem}\nReturn a shorter complete document fixing this, using only HTML, CSS and vanilla JavaScript.` : request }],
