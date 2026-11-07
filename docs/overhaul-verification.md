@@ -56,3 +56,42 @@ Production schema is applied by Publish, not by app startup.
 - Regression: 100 simulated previews emit zero Yjs updates; release emits one,
   adds one undo entry, and undo restores the original geometry.
 - Browser network/selection behavior is reserved for the final browser pass.
+
+## Signed-in browser check for Phases 1–2
+
+Programmatic Clerk test identity; a unique disposable notebook was created and
+deleted after verification. No existing user notebook was edited.
+
+- Create → type → drag → undo → redo → reload: passed.
+- Five saves across the fixture: creation, typing, drag, undo, redo.
+- Exactly one POST for the completed multi-point drag.
+- Zero metadata GETs during typing/drag (initial load and reload each had one).
+- Undo restored original geometry and retained text. Redo and reload retained
+  the moved geometry, element identity, and text.
+- Exact SSE event count, requests during pointer-held time, intermediate visual
+  smoothness, resize, and Escape-cancel were not established by this browser run.
+  The tester's overall verdict was therefore "unable" for the full requested
+  matrix, not a claim that those unchecked behaviors passed.
+
+Production build passed: initial entry 331.08 KB gzip, with code/math still lazy.
+Existing sourcemap and large-lazy-chunk warnings remain nonblocking.
+
+## Remaining attachment scope
+
+This delivery completes Phases 1–2, not the whole attachment.
+
+- Phase 3: live Y.Text bindings, IME/caret preservation, remote text/code carets.
+- Phase 4: immediate code/stdin edit-entry focus and per-user persisted split.
+- Phase 5: shared presence/rate limits/in-flight locks and multi-instance QA.
+  Backpressure, periodic membership checks and graceful stream rollover were
+  included with Phase 1, but do not constitute completed Phase 5.
+- Phase 6: configuration/admin-secret cleanup, build/dependency/SEO cleanup,
+  infrastructure documentation, aligned limits and image magic-byte checks.
+- Phase 7: allocation-free math sampling and throttled geometry/slider work.
+- Phase 8: remaining collaborative editor tests and CI. The root test runner
+  and initial persistence/gesture regressions were added early so Phases 1–2
+  could be verified rather than waiting until the end.
+
+The next change should be the collaborative editor binding, verified separately
+with concurrent editing and IME before the code-focus/split phase. Do not report
+the full collaboration or security acceptance matrix as complete.

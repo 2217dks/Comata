@@ -70,3 +70,13 @@ PORT=5000 BASE_PATH=/ pnpm --filter @workspace/comata run build
   collaboration behavior was changed in this audit.
 - No production throughput, authenticated multi-session benchmark, mobile-device
   FPS trace or guarantee about arbitrary AI-generated programs is claimed.
+
+## Subsequent collaboration overhaul
+
+See `docs/overhaul-verification.md` for the phased persistence and transient
+geometry changes. Incremental validation visits 1 changed element instead of
+1,000 in the regression fixture. Normal warm saves append deltas rather than
+rewrite the full snapshot; compaction remains periodic full-document work.
+The signed-in browser fixture observed zero metadata refetches while typing
+and one save per completed drag. These are scoped observations, not production
+throughput or frame-rate claims.
