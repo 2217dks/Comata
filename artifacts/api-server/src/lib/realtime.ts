@@ -1,14 +1,15 @@
 import type { Response } from "express";
-import { db, pool, notebooksTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { pool } from "@workspace/db";
 import { logger } from "./logger";
+import { instanceId, type NotebookNotice } from "./realtime-protocol";
+import { updateForNotice } from "./notebook-store";
 
 interface Peer { clientId: string; userId: string; name: string; color: string; x?: number; y?: number; pageId?: string | null }
 interface Subscriber { res: Response; peer: Peer }
 const rooms = new Map<string, Set<Subscriber>>();
 export function sendEvent(res: Response, event: string, data: unknown) {
   if (res.writableEnded || res.destroyed) return;
-  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  if (!res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)) res.end();
 }
 export function broadcast(id: string, event: string, data: unknown) {
   for (const subscriber of rooms.get(id) || []) sendEvent(subscriber.res, event, data);
@@ -36,8 +37,12 @@ export function updatePresence(id: string, userId: string, clientId: string, dat
   }
 }
 let listening = false;
-// Postgres notifications fan updates across instances; only a notebook id travels
-// in NOTIFY. The document itself stays in its opaque Yjs snapshot.
+export async function notifyMetadata(id: string, event: "metadata" | "removed" = "metadata") {
+  broadcast(id, event, {});
+  if (event === "removed") for (const s of rooms.get(id) || []) s.res.end();
+  await pool.query("SELECT pg_notify('comata_notebook_changes', $1)", [JSON.stringify({ id, event, origin: instanceId })]);
+}
+// Only identifiers travel in NOTIFY; delta bytes stay in the update log.
 export async function startRealtime() {
   if (listening) return;
   listening = true;
@@ -50,16 +55,15 @@ export async function startRealtime() {
     };
     conn.on("error", reconnect);
     conn.on("notification", async message => {
-      const id = message.payload;
-      if (!id || !rooms.has(id)) return;
       try {
-        const [n] = await db.select().from(notebooksTable).where(eq(notebooksTable.id, id));
-        if (!n) {
-          broadcast(id, "removed", {});
-          for (const s of rooms.get(id) || []) s.res.end();
-        } else {
-          broadcast(id, "update", { update: n.snapshot });
-          broadcast(id, "metadata", { updatedAt: n.updatedAt.toISOString() });
+        const notice = JSON.parse(message.payload || "{}") as NotebookNotice;
+        if (!notice.id || notice.origin === instanceId || !rooms.has(notice.id)) return;
+        if (notice.event === "update") {
+          const update = await updateForNotice(notice.id, notice.seq);
+          broadcast(notice.id, "update", { update, clientId: notice.clientId });
+        } else if (notice.event === "metadata" || notice.event === "removed") {
+          broadcast(notice.id, notice.event, {});
+          if (notice.event === "removed") for (const s of rooms.get(notice.id) || []) s.res.end();
         }
       } catch { logger.warn("Could not refresh a realtime notebook."); }
     });

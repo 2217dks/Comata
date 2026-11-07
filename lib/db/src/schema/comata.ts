@@ -1,4 +1,4 @@
-import { pgTable, text, boolean, timestamp, integer, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, boolean, timestamp, integer, primaryKey, bigserial, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -9,12 +9,31 @@ export const notebooksTable = pgTable("comata_notebooks", {
   kind: text("kind").notNull(),
   background: text("background").notNull().default("light"),
   snapshot: text("yjs_snapshot").notNull().default(""),
+  snapshotSeq: integer("snapshot_seq").notNull().default(0),
+  updateSeq: integer("update_seq").notNull().default(0),
+  documentBytes: integer("document_bytes").notNull().default(0),
   allowViewerRuns: boolean("allow_viewer_runs").notNull().default(false),
   shareRole: text("share_role").notNull().default("disabled"),
   shareToken: text("share_token").notNull().unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+// Explicit projection: authorization and metadata must never fetch document bytes.
+export const notebookMetaColumns = {
+  id: notebooksTable.id, ownerId: notebooksTable.ownerId, title: notebooksTable.title,
+  kind: notebooksTable.kind, background: notebooksTable.background,
+  allowViewerRuns: notebooksTable.allowViewerRuns, shareRole: notebooksTable.shareRole,
+  shareToken: notebooksTable.shareToken, createdAt: notebooksTable.createdAt, updatedAt: notebooksTable.updatedAt,
+};
+export const notebookUpdatesTable = pgTable("comata_notebook_updates", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  notebookId: text("notebook_id").notNull().references(() => notebooksTable.id, { onDelete: "cascade" }),
+  seq: integer("seq").notNull(),
+  update: text("update").notNull(),
+  userId: text("user_id").notNull(),
+  clientId: text("client_id").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [uniqueIndex("comata_notebook_updates_nb_seq").on(t.notebookId, t.seq)]);
 export const notebookMembersTable = pgTable("comata_notebook_members", {
   notebookId: text("notebook_id").notNull().references(() => notebooksTable.id, { onDelete: "cascade" }),
   userId: text("user_id").notNull(),

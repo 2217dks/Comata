@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import { and, desc, eq } from "drizzle-orm";
-import { db, notebookMembersTable, notebooksTable, pool, aiAccessTable } from "@workspace/db";
+import { db, notebookMembersTable, notebooksTable, notebookMetaColumns, aiAccessTable } from "@workspace/db";
 import {
   CreateNotebookBody, CreateNotebookResponse, GetNotebookResponse, ListNotebooksResponse,
   UpdateNotebookBody, UpdateNotebookResponse, SyncNotebookBody, SendPresenceBody,
@@ -9,8 +9,9 @@ import {
 } from "@workspace/api-zod";
 import * as Y from "yjs";
 import { identity, requireMember, userId } from "../lib/auth";
-import { loadDoc, membership, newDoc, notebookResponse, persistUpdate, validateDoc } from "../lib/notebooks";
-import { broadcast, sendEvent, subscribe, updatePresence } from "../lib/realtime";
+import { loadDoc, loadDocFromStore, membership, newDoc, notebookResponse, persistUpdate, validateDoc } from "../lib/notebooks";
+import { broadcast, sendEvent, subscribe, updatePresence, notifyMetadata } from "../lib/realtime";
+import { LimitError, MAX_DOCUMENT_BYTES, ValidationError } from "../lib/document-validation";
 
 const router: IRouter = Router();
 router.use(["/profile", "/notebooks", "/join"], requireMember);
@@ -20,26 +21,33 @@ router.get("/profile", async (req, res): Promise<void> => {
   res.json(GetProfileResponse.parse({ ...who, canGenerate: who.isAdmin || !!access }));
 });
 router.get("/notebooks", async (req, res): Promise<void> => {
-  const entries = await db.select({ notebook: notebooksTable, role: notebookMembersTable.role })
+  const entries = await db.select({ notebook: notebookMetaColumns, role: notebookMembersTable.role })
     .from(notebookMembersTable)
     .innerJoin(notebooksTable, eq(notebookMembersTable.notebookId, notebooksTable.id))
     .where(eq(notebookMembersTable.userId, userId(req))).orderBy(desc(notebooksTable.updatedAt));
-  res.json(ListNotebooksResponse.parse(entries.map(e => notebookResponse(e as any))));
+  res.json(ListNotebooksResponse.parse(entries.map(notebookResponse)));
 });
 router.post("/notebooks", async (req, res): Promise<void> => {
   const input = CreateNotebookBody.parse(req.body);
-  const doc = input.initialUpdate ? loadDoc(input.initialUpdate) : newDoc(input.kind, input.background);
-  try { validateDoc(doc, input.kind); }
-  catch (err) { doc.destroy(); throw Object.assign(err as Error, { status: 400 }); }
-  const snapshot = Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
-  doc.destroy();
+  let doc: Y.Doc;
+  try { doc = input.initialUpdate ? loadDoc(input.initialUpdate) : newDoc(input.kind, input.background); }
+  catch { throw new ValidationError("Invalid initial notebook document."); }
+  let snapshot: string;
+  let documentBytes: number;
+  try {
+    validateDoc(doc, input.kind);
+    const encoded = Y.encodeStateAsUpdate(doc);
+    documentBytes = encoded.byteLength;
+    if (documentBytes > MAX_DOCUMENT_BYTES) throw new LimitError("Notebook exceeds the 10 MB binary document limit.");
+    snapshot = Buffer.from(encoded).toString("base64");
+  } finally { doc.destroy(); }
   const id = randomUUID();
   const ownerId = userId(req);
   const record = await db.transaction(async tx => {
     const [n] = await tx.insert(notebooksTable).values({
       id, ownerId, title: input.title.trim() || "Untitled notebook", kind: input.kind,
-      background: input.background, snapshot, shareToken: randomBytes(32).toString("hex"),
-    }).returning();
+      background: input.background, snapshot, documentBytes, shareToken: randomBytes(32).toString("hex"),
+    }).returning(notebookMetaColumns);
     await tx.insert(notebookMembersTable).values({ notebookId: id, userId: ownerId, role: "OWNER" });
     return n;
   });
@@ -60,34 +68,29 @@ router.patch("/notebooks/:id", async (req, res): Promise<void> => {
     ...input, ...(input.title === undefined ? {} : { title: input.title.trim() || "Untitled notebook" }),
     ...(input.shareRole !== undefined && input.shareRole !== entry.notebook.shareRole ? { shareToken: randomBytes(32).toString("hex") } : {}),
     updatedAt: new Date(),
-  }).where(eq(notebooksTable.id, id)).returning();
-  await pool.query("SELECT pg_notify('comata_notebook_changes', $1)", [id]);
+  }).where(eq(notebooksTable.id, id)).returning(notebookMetaColumns);
+  await notifyMetadata(id);
   res.json(UpdateNotebookResponse.parse(notebookResponse({ notebook: n, role: entry.role })));
 });
 router.delete("/notebooks/:id", async (req, res): Promise<void> => {
   const id = String(req.params.id);
   await membership(id, userId(req), true, true);
   await db.delete(notebooksTable).where(eq(notebooksTable.id, id));
-  await pool.query("SELECT pg_notify('comata_notebook_changes', $1)", [id]);
+  await notifyMetadata(id, "removed");
   res.sendStatus(204);
 });
 router.post("/notebooks/:id/updates", async (req, res): Promise<void> => {
   const id = String(req.params.id);
   const input = SyncNotebookBody.parse(req.body);
   const bytes = Buffer.from(input.update, "base64");
-  let saved;
-  try { saved = await persistUpdate(id, userId(req), bytes); }
-  catch (err: any) {
-    if (!err.status) err.status = 400;
-    throw err;
-  }
+  const saved = await persistUpdate(id, userId(req), bytes, input.clientId);
   // Fast path for this process; Postgres NOTIFY also reaches other processes.
   broadcast(id, "update", { update: input.update, clientId: input.clientId });
   res.json(saved);
 });
 router.get("/notebooks/:id/events", async (req, res): Promise<void> => {
   const id = String(req.params.id);
-  const entry = await membership(id, userId(req));
+  await membership(id, userId(req));
   const who = await identity(req);
   const clientId = typeof req.query.clientId === "string" ? req.query.clientId.slice(0, 100) : randomUUID();
   res.set({
@@ -100,13 +103,25 @@ router.get("/notebooks/:id/events", async (req, res): Promise<void> => {
   const unsubscribe = subscribe(id, res, { clientId, userId: who.id, name: who.name, color });
   // Subscribe before reading the final snapshot so a write between membership
   // lookup and stream setup cannot be missed.
-  const [latest] = await db.select({ snapshot: notebooksTable.snapshot }).from(notebooksTable).where(eq(notebooksTable.id, id));
-  sendEvent(res, "snapshot", { update: latest?.snapshot || entry.notebook.snapshot });
+  try {
+    const doc = await loadDocFromStore(id);
+    try { sendEvent(res, "snapshot", { update: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64") }); }
+    finally { doc.destroy(); }
+  } catch { unsubscribe(); res.end(); return; }
   // Recheck metadata periodically so an expired session does not keep a stream
   // alive indefinitely; reconnects are authenticated by Clerk again.
-  const keepAlive = setInterval(() => { if (!res.destroyed) res.write(": heartbeat\n\n"); }, 15_000);
-  const lifetime = setTimeout(() => res.end(), 10 * 60_000);
-  res.on("close", () => { clearInterval(keepAlive); clearTimeout(lifetime); unsubscribe(); });
+  const keepAlive = setInterval(() => {
+    if (!res.destroyed && !res.write(": heartbeat\n\n")) res.end();
+  }, 15_000);
+  const recheck = setInterval(() => {
+    void membership(id, who.id).catch((error: unknown) => {
+      if (error instanceof Error && "status" in error && (error.status === 403 || error.status === 404)) {
+        sendEvent(res, "removed", {}); res.end();
+      }
+    });
+  }, 30_000);
+  const lifetime = setTimeout(() => { sendEvent(res, "reconnect", {}); res.end(); }, 60 * 60_000);
+  res.on("close", () => { clearInterval(keepAlive); clearInterval(recheck); clearTimeout(lifetime); unsubscribe(); });
 });
 const presenceLimits = new Map<string, number>();
 router.post("/notebooks/:id/presence", async (req, res): Promise<void> => {
@@ -124,7 +139,7 @@ router.post("/notebooks/:id/presence", async (req, res): Promise<void> => {
 router.post("/join", async (req, res): Promise<void> => {
   const { token } = JoinNotebookBody.parse(req.body);
   const uid = userId(req);
-  const [notebook] = await db.select().from(notebooksTable).where(eq(notebooksTable.shareToken, token));
+  const [notebook] = await db.select(notebookMetaColumns).from(notebooksTable).where(eq(notebooksTable.shareToken, token));
   if (!notebook || notebook.shareRole === "disabled") { res.status(404).json({ error: "This share link is disabled or no longer valid." }); return; }
   await db.insert(notebookMembersTable).values({ notebookId: notebook.id, userId: uid, role: notebook.shareRole })
     .onConflictDoNothing();

@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { RunCodeBody, RunCodeResponse, ListRuntimesResponse } from "@workspace/api-zod";
 import { requireMember, userId } from "../lib/auth";
-import { loadDoc, membership } from "../lib/notebooks";
+import { loadDocFromStore, membership } from "../lib/notebooks";
 import * as Y from "yjs";
 import { execute, runtimes, SUPPORTED_LANGUAGES } from "../lib/runner";
 
@@ -27,7 +27,7 @@ router.post("/runs", requireMember, async (req, res): Promise<void> => {
     res.status(403).json({ error: "The owner has not enabled runs for viewers." }); return;
   }
   if (entry.role === "VIEWER") {
-    const doc = loadDoc(entry.notebook.snapshot);
+    const doc = await loadDocFromStore(input.notebookId);
     const element = doc.getMap<Y.Map<any>>("elements").get(input.elementId);
     if (!element || element.get("kind") !== "code") {
       doc.destroy(); res.status(404).json({ error: "This code element no longer exists." }); return;

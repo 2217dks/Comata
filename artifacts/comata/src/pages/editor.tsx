@@ -10,7 +10,7 @@ export default function EditorPage() {
   const { id } = useParams<{ id: string }>();
   const qc = useQueryClient();
   const { toast } = useToast();
-  const nbq = useGetNotebook(id, { query: { queryKey: getGetNotebookQueryKey(id), retry: (n, e) => errorStatus(e) !== 403 && errorStatus(e) !== 404 && n < 2 } });
+  const nbq = useGetNotebook(id, { query: { queryKey: getGetNotebookQueryKey(id), staleTime: 30_000, retry: (n, e) => errorStatus(e) !== 403 && errorStatus(e) !== 404 && n < 2 } });
   const profile = useGetProfile({ query: { queryKey: getGetProfileQueryKey(), retry: false } });
   const update = useUpdateNotebook({
     mutation: {

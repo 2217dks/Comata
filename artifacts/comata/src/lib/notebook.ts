@@ -101,6 +101,9 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
     let stopped = false;
     let queued: Uint8Array[] = [];
     let inFlight = false;
+    let terminalFailure = false;
+    let retryDelay = 1000;
+    let rollingReconnect = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let batching: ReturnType<typeof setTimeout> | undefined;
     let stream: EventSource | undefined;
@@ -108,7 +111,7 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
     readyRef.current = demo;
 
     const flush = async () => {
-      if (stopped || inFlight || !queued.length || !readyRef.current || readonlyRef.current) return;
+      if (stopped || terminalFailure || retry || inFlight || !queued.length || !readyRef.current || readonlyRef.current) return;
       const updates = queued;
       queued = [];
       inFlight = true;
@@ -122,17 +125,22 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
           const body = await response.json().catch(() => ({}));
           throw Object.assign(new Error(body.error || "Unable to save notebook"), { terminal: [400, 401, 403, 404, 413].includes(response.status) });
         }
+        retryDelay = 1000;
         if (!stopped) { setStatus("saved"); setError(null); }
       } catch (err: any) {
         queued.unshift(...updates);
         if (!stopped) {
           setStatus(err.terminal ? "error" : "offline");
           setError(err.message || "Connection lost. Changes are waiting to save.");
-          if (!err.terminal) retry = setTimeout(() => { retry = undefined; void flush(); }, 2500);
+          terminalFailure = Boolean(err.terminal);
+          if (!terminalFailure) {
+            retry = setTimeout(() => { retry = undefined; void flush(); }, retryDelay);
+            retryDelay = Math.min(30_000, retryDelay * 2);
+          }
         }
       } finally {
         inFlight = false;
-        if (!stopped && queued.length && !retry) batching = setTimeout(flush, 40);
+        if (!stopped && !terminalFailure && queued.length && !retry) batching = setTimeout(flush, 40);
       }
     };
     const update = (bytes: Uint8Array, origin: any, _doc: Y.Doc, transaction: Y.Transaction) => {
@@ -170,8 +178,11 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
           const data = JSON.parse(event.data);
           Y.applyUpdate(doc, decodeUpdate(data.update), REMOTE);
           readyRef.current = true;
-          setStatus(queued.length ? "saving" : "saved");
-          setError(null);
+          rollingReconnect = false;
+          if (!terminalFailure && !retry) {
+            setStatus(queued.length ? "saving" : "saved");
+            setError(null);
+          }
           void flush();
         } catch { setError("The notebook update could not be read."); setStatus("error"); }
       };
@@ -186,13 +197,15 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
         void queryClient.invalidateQueries({ queryKey: ["/api/notebooks"] });
       }) as EventListener);
       stream.addEventListener("removed", (() => {
+        terminalFailure = true; readyRef.current = false;
         stream?.close(); setStatus("error"); setError("This notebook was deleted or your access was removed.");
       }) as EventListener);
+      stream.addEventListener("reconnect", (() => { rollingReconnect = true; }) as EventListener);
       stream.onerror = () => {
-        if (!stopped) { setStatus("offline"); setError("Connection interrupted. Reconnecting automatically…"); }
+        if (!stopped && !terminalFailure && !rollingReconnect) { setStatus("offline"); setError("Connection interrupted. Reconnecting automatically…"); }
       };
     }
-    const online = () => { retry = undefined; void flush(); };
+    const online = () => { clearTimeout(retry); retry = undefined; void flush(); };
     window.addEventListener("online", online);
     const beforeUnload = (e: BeforeUnloadEvent) => {
       if (queued.length || inFlight) { e.preventDefault(); e.returnValue = ""; }

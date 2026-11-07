@@ -48,7 +48,7 @@ export default function NotebooksPage() {
   const [, navigate] = useLocation();
   const qc = useQueryClient();
   const { toast } = useToast();
-  const list = useListNotebooks();
+  const list = useListNotebooks({ query: { staleTime: 30_000 } });
   const profile = useGetProfile({ query: { queryKey: getGetProfileQueryKey(), retry: false } });
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');

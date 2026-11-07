@@ -1,12 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { db, notebookMembersTable, notebooksTable, pool } from "@workspace/db";
+import { db, notebookMembersTable, notebooksTable, notebookMetaColumns, pool } from "@workspace/db";
 import * as Y from "yjs";
+import { AccessError, applyValidatedUpdate, LimitError, MAX_DOCUMENT_BYTES } from "./document-validation";
+import { noticeForUpdate } from "./realtime-protocol";
+import { loadDocFromStore, readStoredDoc, storeCache, invalidateStoredDoc } from "./notebook-store";
+export { loadDocFromStore };
+export { validateDoc } from "./document-validation";
 
-export type NotebookRecord = typeof notebooksTable.$inferSelect;
-export type Membership = { notebook: NotebookRecord; role: "OWNER" | "EDITOR" | "VIEWER" };
+export type NotebookRecord = Omit<typeof notebooksTable.$inferSelect, "snapshot" | "snapshotSeq" | "updateSeq" | "documentBytes">;
+export type Membership = { notebook: NotebookRecord; role: string };
 export async function membership(id: string, userId: string, write = false, ownerOnly = false): Promise<Membership> {
-  const [entry] = await db.select({ notebook: notebooksTable, role: notebookMembersTable.role })
+  const [entry] = await db.select({ notebook: notebookMetaColumns, role: notebookMembersTable.role })
     .from(notebookMembersTable)
     .innerJoin(notebooksTable, eq(notebookMembersTable.notebookId, notebooksTable.id))
     .where(and(eq(notebookMembersTable.notebookId, id), eq(notebookMembersTable.userId, userId)));
@@ -34,54 +39,45 @@ export function loadDoc(snapshot: string): Y.Doc {
   if (snapshot) Y.applyUpdate(doc, Buffer.from(snapshot, "base64"));
   return doc;
 }
-const kinds = new Set(["shape", "ink", "text", "sticky", "code", "math", "custom", "image"]);
-const safeColor = /^(#[\da-fA-F]{3,8}|rgba?\([\d., %]+\)|transparent)$/;
-export function validateDoc(doc: Y.Doc, kind: string) {
-  const elements = doc.getMap<Y.Map<unknown>>("elements");
-  const pages = doc.getArray<{ id: string; background: string }>("pages").toArray();
-  if (elements.size > 5000 || pages.length > 300) throw new Error("Notebook size limit exceeded.");
-  if (kind === "presentation" && !pages.length) throw new Error("A presentation notebook must have at least one page.");
-  const pageIds = new Set<string>();
-  for (const p of pages) {
-    if (!p || typeof p.id !== "string" || p.id.length > 100 || pageIds.has(p.id) || !safeColor.test(p.background)) throw new Error("Invalid page record.");
-    pageIds.add(p.id);
-  }
-  for (const [id, raw] of elements) {
-    if (!(raw instanceof Y.Map)) throw new Error("Invalid element record.");
-    const e = raw.toJSON();
-    if (e.id !== id || id.length > 100 || !kinds.has(e.kind)) throw new Error("Invalid element kind.");
-    for (const field of ["x", "y", "w", "h", "rotation", "z"]) {
-      if (!Number.isFinite(e[field]) || Math.abs(e[field]) > 10_000_000) throw new Error("Invalid element geometry.");
-    }
-    if (kind === "presentation" && !pageIds.has(e.pageId)) throw new Error("Element references an unknown page.");
-    if (kind === "canvas" && e.pageId != null) throw new Error("Canvas elements cannot belong to pages.");
-    if (!e.payload || typeof e.payload !== "object" || Array.isArray(e.payload)) throw new Error("Invalid element payload.");
-    if (JSON.stringify(e.payload).length > 250_000) throw new Error("Element payload is too large.");
-    if (e.kind === "ink" && (!Array.isArray(e.payload.points) || e.payload.points.length > 40000 || e.payload.points.some((p: unknown) => typeof p !== "number" || !Number.isFinite(p)))) throw new Error("Invalid ink points.");
-  }
-}
 // Row locking makes independent API instances merge against the latest snapshot,
 // rather than overwriting a peer's changes with a stale in-memory document.
-export async function persistUpdate(id: string, userId: string, bytes: Uint8Array) {
+export async function persistUpdate(id: string, userId: string, bytes: Uint8Array, clientId: string) {
+  if (bytes.byteLength > MAX_DOCUMENT_BYTES) throw new LimitError("Notebook exceeds the 10 MB binary document limit.");
   const conn = await pool.connect();
   try {
     await conn.query("BEGIN");
-    const result = await conn.query("SELECT n.kind, n.yjs_snapshot, m.role FROM comata_notebooks n JOIN comata_notebook_members m ON m.notebook_id=n.id WHERE n.id=$1 AND m.user_id=$2 FOR UPDATE OF n", [id, userId]);
+    // Lock a small metadata row first. Snapshot bytes are loaded only on cache miss.
+    const result = await conn.query("SELECT n.kind, n.snapshot_seq, n.update_seq, n.document_bytes, m.role FROM comata_notebooks n JOIN comata_notebook_members m ON m.notebook_id=n.id WHERE n.id=$1 AND m.user_id=$2 FOR UPDATE OF n", [id, userId]);
     const row = result.rows[0];
-    if (!row) throw Object.assign(new Error("Notebook access was removed."), { status: 404 });
-    if (row.role === "VIEWER") throw Object.assign(new Error("This notebook is read-only."), { status: 403 });
-    const doc = loadDoc(row.yjs_snapshot);
-    try {
-      Y.applyUpdate(doc, bytes);
-      validateDoc(doc, row.kind);
-      const snapshot = Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
-      if (snapshot.length > 15_000_000) throw Object.assign(new Error("Notebook exceeds the 10 MB document limit."), { status: 413 });
-      const updateResult = await conn.query("UPDATE comata_notebooks SET yjs_snapshot=$2, updated_at=now() WHERE id=$1 RETURNING updated_at", [id, snapshot]);
-      await conn.query("SELECT pg_notify('comata_notebook_changes', $1)", [id]);
-      await conn.query("COMMIT");
-      return { savedAt: new Date(updateResult.rows[0].updated_at).toISOString() };
-    } finally { doc.destroy(); }
+    if (!row) throw new AccessError("Notebook access was removed.", 404);
+    if (row.role === "VIEWER") throw new AccessError("This notebook is read-only.", 403);
+    const doc = await readStoredDoc(conn, id, row.update_seq);
+    applyValidatedUpdate(doc, bytes, row.kind);
+    const seq = row.update_seq + 1;
+    // Upper bound between checkpoints avoids encoding the full doc per save.
+    // At the boundary compact early to measure the actual encoded document.
+    const estimatedBytes = row.document_bytes + bytes.byteLength;
+    const compact = row.document_bytes === 0 || seq - row.snapshot_seq >= 50 || estimatedBytes > MAX_DOCUMENT_BYTES;
+    let snapshot: string | undefined;
+    let documentBytes = estimatedBytes;
+    if (compact) {
+      const encoded = Y.encodeStateAsUpdate(doc);
+      documentBytes = encoded.byteLength;
+      if (documentBytes > MAX_DOCUMENT_BYTES) throw new LimitError("Notebook exceeds the 10 MB binary document limit.");
+      snapshot = Buffer.from(encoded).toString("base64");
+    }
+    await conn.query("INSERT INTO comata_notebook_updates (notebook_id, seq, \"update\", user_id, client_id) VALUES ($1,$2,$3,$4,$5)",
+      [id, seq, Buffer.from(bytes).toString("base64"), userId, clientId]);
+    const updated = snapshot === undefined
+      ? await conn.query("UPDATE comata_notebooks SET update_seq=$2, document_bytes=$3, updated_at=now() WHERE id=$1 RETURNING updated_at", [id, seq, documentBytes])
+      : await conn.query("UPDATE comata_notebooks SET yjs_snapshot=$2, snapshot_seq=$3, update_seq=$3, document_bytes=$4, updated_at=now() WHERE id=$1 RETURNING updated_at", [id, snapshot, seq, documentBytes]);
+    if (compact) await conn.query("DELETE FROM comata_notebook_updates WHERE notebook_id=$1 AND seq <= $2", [id, seq]);
+    await conn.query("SELECT pg_notify('comata_notebook_changes', $1)", [JSON.stringify(noticeForUpdate(id, seq, clientId))]);
+    await conn.query("COMMIT");
+    storeCache(id, doc, seq);
+    return { savedAt: new Date(updated.rows[0].updated_at).toISOString() };
   } catch (err) {
+    invalidateStoredDoc(id);
     await conn.query("ROLLBACK");
     throw err;
   } finally { conn.release(); }
