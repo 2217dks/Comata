@@ -20,6 +20,7 @@ import { GenerateDialog } from './GenerateDialog';
 import { INITIAL_DEFAULTS, borderInset, TOOL_KEYS, type Tool, type ToolDefaults } from './tools';
 import { cn } from '@/lib/utils';
 import { layerPatches } from '@/lib/layer-order';
+import { commitGeometry, type GeometryPatch } from '@/lib/geometry-preview';
 
 type NB = ReturnType<typeof useNotebookDoc>;
 
@@ -47,7 +48,7 @@ type Interaction =
   | { type: 'create'; tool: Tool; startS: Pt; startW: Pt; curW: Pt; curS: Pt }
   | { type: 'resize'; handle: [number, number]; origins: Map<string, ComataElement>; box: Box; single: boolean }
   | { type: 'rotate'; id: string; center: Pt; orig: number }
-  | { type: 'endpoint'; id: string; which: 'start' | 'end' };
+  | { type: 'endpoint'; id: string; which: 'start' | 'end'; origin: ComataElement };
 
 const THRESHOLD = 5;
 const HANDLES: [number, number][] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
@@ -80,6 +81,13 @@ export function Board(props: BoardProps) {
   const [cam, setCam] = useState<Camera>({ ox: 80, oy: 80, zoom: 1 });
   const [pageId, setPageId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Interaction>({ type: 'idle' });
+  const [transient, setTransient] = useState<Map<string, GeometryPatch>>(new Map());
+  const transientRef = useRef(transient);
+  const previewGeometry = (patches: Map<string, GeometryPatch>) => {
+    transientRef.current = patches;
+    setTransient(patches);
+  };
+  const previewOne = (id: string, patch: GeometryPatch) => previewGeometry(new Map([[id, patch]]));
   const [menu, setMenu] = useState<{ x: number; y: number; onElement: boolean } | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
@@ -111,10 +119,10 @@ export function Board(props: BoardProps) {
 
   const visible = useMemo(() => {
     const list = isDeck ? nb.elements.filter((e) => e.pageId === pageId) : nb.elements.filter((e) => !e.pageId);
-    return [...list].sort((a, b) => a.z - b.z);
-  }, [nb.elements, isDeck, pageId]);
+    return list.map(el => transient.has(el.id) ? { ...el, ...transient.get(el.id) } : el).sort((a, b) => a.z - b.z);
+  }, [nb.elements, isDeck, pageId, transient]);
   const visRef = useRef(visible); visRef.current = visible;
-  const byId = useMemo(() => new Map(nb.elements.map((e) => [e.id, e])), [nb.elements]);
+  const byId = useMemo(() => new Map(nb.elements.map((e) => [e.id, transient.has(e.id) ? { ...e, ...transient.get(e.id) } : e])), [nb.elements, transient]);
   const byIdRef = useRef(byId); byIdRef.current = byId;
   const selRef = useRef(selected); selRef.current = selected;
   const selection = useMemo(() => selected.map((id) => byId.get(id)).filter(Boolean) as ComataElement[], [selected, byId]);
@@ -470,13 +478,13 @@ export function Board(props: BoardProps) {
         }
         const origins = new Map<string, { x: number; y: number }>();
         sel.forEach((id) => { const el = byIdRef.current.get(id); if (el) origins.set(id, { x: el.x, y: el.y }); });
-        nb.beginGesture();
         setIx({ type: 'drag', startW: cur.startW, origins });
+        previewGeometry(new Map([...origins].map(([id, o]) => [id, { x: o.x + w.x - cur.startW.x, y: o.y + w.y - cur.startW.y }])));
         return;
       }
       case 'drag': {
         const dx = w.x - cur.startW.x, dy = w.y - cur.startW.y;
-        nb.transact(() => cur.origins.forEach((o, id) => nb.patchElement(id, { x: o.x + dx, y: o.y + dy })));
+        previewGeometry(new Map([...cur.origins].map(([id, o]) => [id, { x: o.x + dx, y: o.y + dy }])));
         return;
       }
       case 'marquee': {
@@ -512,14 +520,13 @@ export function Board(props: BoardProps) {
         let deg = (Math.atan2(w.y - cur.center.y, w.x - cur.center.x) * 180) / Math.PI + 90;
         if (e.shiftKey) deg = Math.round(deg / 15) * 15;
         deg = ((deg % 360) + 360) % 360;
-        nb.patchElement(cur.id, { rotation: deg });
+        previewOne(cur.id, { rotation: deg });
         return;
       }
       case 'endpoint': {
-        const el = byIdRef.current.get(cur.id);
-        if (!el) return;
-        if (cur.which === 'start') nb.patchElement(cur.id, { x: w.x, y: w.y, w: el.x + el.w - w.x, h: el.y + el.h - w.y });
-        else nb.patchElement(cur.id, { w: w.x - el.x, h: w.y - el.y });
+        const el = cur.origin;
+        if (cur.which === 'start') previewOne(cur.id, { x: w.x, y: w.y, w: el.x + el.w - w.x, h: el.y + el.h - w.y });
+        else previewOne(cur.id, { w: w.x - el.x, h: w.y - el.y });
         return;
       }
     }
@@ -548,7 +555,7 @@ export function Board(props: BoardProps) {
       }
       const nw = r - l, nh = bt - t;
       const lc = rotatePt({ x: c.x + (l + r) / 2, y: c.y + (t + bt) / 2 }, c, rotation);
-      nb.patchElement(o.id, { x: lc.x - nw / 2, y: lc.y - nh / 2, w: nw, h: nh });
+      previewOne(o.id, { x: lc.x - nw / 2, y: lc.y - nh / 2, w: nw, h: nh });
       return;
     }
     const B = cur.box;
@@ -558,9 +565,9 @@ export function Board(props: BoardProps) {
     if (hy === -1) y1 = Math.min(w.y, y2 - MIN);
     if (hy === 1) y2 = Math.max(w.y, y1 + MIN);
     const sx = (x2 - x1) / B.w, sy = (y2 - y1) / B.h;
-    nb.transact(() => cur.origins.forEach((o) => {
-      nb.patchElement(o.id, { x: x1 + (o.x - B.x) * sx, y: y1 + (o.y - B.y) * sy, w: o.w * sx, h: o.h * sy });
-    }));
+    previewGeometry(new Map([...cur.origins].map(([id, o]) => [
+      id, { x: x1 + (o.x - B.x) * sx, y: y1 + (o.y - B.y) * sy, w: o.w * sx, h: o.h * sy },
+    ])));
   };
 
   const finishInk = (cur: Extract<Interaction, { type: 'ink' }>) => {
@@ -647,7 +654,12 @@ export function Board(props: BoardProps) {
       case 'resize':
       case 'rotate':
       case 'endpoint':
+        nb.beginGesture();
+        commitGeometry(transientRef.current, nb.transact, (id, patch) => {
+          if (nb.doc.getMap('elements').has(id)) nb.patchElement(id, patch);
+        });
         nb.endGesture();
+        previewGeometry(new Map());
         return;
       case 'ink':
         return finishInk(cur);
@@ -686,7 +698,6 @@ export function Board(props: BoardProps) {
     e.stopPropagation();
     if (e.button !== 0) return;
     viewportRef.current!.setPointerCapture(e.pointerId);
-    nb.beginGesture();
     setIx(v);
   };
 
@@ -694,20 +705,12 @@ export function Board(props: BoardProps) {
   const cancelDraft = useCallback(() => {
     const cur = ix.current;
     if (cur.type === 'idle') return false;
-    if (cur.type === 'drag') {
-      nb.transact(() => cur.origins.forEach((o, id) => nb.patchElement(id, o)));
-      nb.endGesture();
-    } else if (cur.type === 'resize') {
-      nb.transact(() => cur.origins.forEach((o) => nb.patchElement(o.id, { x: o.x, y: o.y, w: o.w, h: o.h })));
-      nb.endGesture();
-    } else if (cur.type === 'rotate') {
-      nb.patchElement(cur.id, { rotation: cur.orig });
-      nb.endGesture();
-    } else if (cur.type === 'endpoint') nb.endGesture();
+    transientRef.current = new Map();
+    setTransient(new Map());
     ix.current = { type: 'idle' };
     setDraft({ type: 'idle' });
     return true;
-  }, [nb]);
+  }, []);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -817,7 +820,11 @@ export function Board(props: BoardProps) {
 
   // ---------- render ----------
   const onTextChange = useCallback((id: string, text: string) => nb.patchElement(id, { payload: { text } }), [nb.patchElement]);
-  const onHeightChange = useCallback((id: string, h: number) => nb.patchElement(id, { h }), [nb.patchElement]);
+  const onHeightChange = useCallback((id: string, h: number) => {
+    // Auto-growing text must not turn a local resize preview into saved writes.
+    if (ix.current.type !== 'idle' && ix.current.type !== 'press') return;
+    nb.patchElement(id, { h });
+  }, [nb.patchElement]);
   const onEditEnd = useCallback((id: string) => {
     setEditingId(null);
     const cur = byIdRef.current.get(id);
@@ -843,7 +850,7 @@ export function Board(props: BoardProps) {
           {(['start', 'end'] as const).map((which) => {
             const p = which === 'start' ? a : b;
             return (
-              <div key={which} onPointerDown={(e) => startHandle(e, { type: 'endpoint', id: singleSel.id, which })}
+              <div key={which} onPointerDown={(e) => startHandle(e, { type: 'endpoint', id: singleSel.id, which, origin: singleSel })}
                 className="pointer-events-auto absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-[#ec5a3b] bg-[#fbf6ea] shadow"
                 style={{ left: p.x, top: p.y }} data-testid={`handle-${which}`} />
             );
@@ -959,7 +966,7 @@ export function Board(props: BoardProps) {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      onPointerCancel={() => { cancelDraft(); }}
       onDoubleClick={onDoubleClick}
       onContextMenuCapture={onContextMenu}
       onDragOver={(e) => { if (canEdit && !presenting) e.preventDefault(); }}

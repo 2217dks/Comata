@@ -16,6 +16,7 @@ The original specifications are in `attached_assets/`. Read IDEA for the vision,
 
 **Newer ADRs and updated interaction rules override stale checklist entries.**
 The later user correction list in `attached_assets/Pasted-1-Canvas-Interactions-Transformations-1-1-Arrow-Rotatio_1793961362394.txt` overrides conflicting original interaction rules: code, math and custom elements never rotate, and double-clicking empty canvas must not create a sticky note.
+The newer `attached_assets/Improvements-and-fixes_1794076598346.md` requires phased changes with verification between phases. Its gesture rule overrides the original live-geometry syncing rule: drag/resize/rotate/endpoint previews are local; commit once on release.
 In particular: no frames, no follow mode, presentation uses separate 1920×1080 page coordinate spaces, and present playback is local. Stdin and run results are private and ephemeral, not shared, stored, or exported.
 
 The user approved adapting the services to this environment rather than keeping the original Supabase/Liveblocks/Better-Auth topology. This is an architecture adaptation, not permission to reduce the specified notebook behavior.
@@ -25,8 +26,8 @@ The user approved adapting the services to this environment rather than keeping 
 - React + Vite frontend at `artifacts/comata`.
 - Express API at `artifacts/api-server`, mounted at `/api`.
 - Clerk handles identity and browser-cookie authentication; no local password/session implementation.
-- Managed PostgreSQL + Drizzle hold notebook metadata, membership, allowlist, generated-library rows, asset metadata, and opaque base64 Yjs snapshots. Never model element geometry in SQL.
-- Yjs is element/page state truth. Authenticated SSE receives updates/presence; POST merges changes. Postgres row locks prevent lost snapshots and LISTEN/NOTIFY distributes changes between API processes.
+- Managed PostgreSQL + Drizzle hold notebook metadata, membership, allowlist, generated-library rows, asset metadata, and opaque base64 Yjs checkpoints plus ordered deltas. Never model element geometry in SQL.
+- Yjs is element/page state truth. Authenticated SSE receives updates/presence; POST merges changes. Postgres row locks serialize saves. Read the checkpoint AND delta tail for complete document state. LISTEN/NOTIFY sends origin/sequence notices; document updates must not emit metadata or duplicate same-instance broadcasts.
 - App Storage holds image bytes; database rows contain notebook-scoped content hashes and object paths. Upload directly to signed URLs, not through the API.
 - CodeMirror handles source editing; math.js/KaTeX/Canvas2D/three.js handle mathematics.
 - `.comata` is a ZIP with `manifest.json`, `doc.yjs`, `notebook.db` (real SQLite structured payload tables), and content-hashed image assets.

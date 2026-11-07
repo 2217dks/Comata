@@ -40,3 +40,19 @@ document-wide work. Authorization does not. Cache memory is bounded by document
 count, not measured heap size. The byte counter is conservative between
 checkpoints and compacts early before rejecting an actually oversized document.
 Production schema is applied by Publish, not by app startup.
+
+## Phase 2: transient geometry
+
+- Drag, group resize, rotation and line endpoints update a local geometry map.
+  Rendering and selection handles merge this preview over live projections.
+  Pointer-up commits one transaction with separate undo capture boundaries.
+- Escape/pointer-cancel drop the preview with no restoring write. A remote
+  deletion cannot be recreated by a geometry commit. Endpoint gestures retain
+  their original opposite anchor even while remote geometry arrives.
+- Ink behavior remains pointer-up commit. Text auto-height ignores in-progress
+  geometry previews so resize does not accidentally save during pointermove.
+- Files: Board.tsx, geometry-preview.ts and its test.
+- `pnpm --filter @workspace/comata run typecheck`: passed.
+- Regression: 100 simulated previews emit zero Yjs updates; release emits one,
+  adds one undo entry, and undo restores the original geometry.
+- Browser network/selection behavior is reserved for the final browser pass.
