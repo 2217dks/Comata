@@ -7,7 +7,7 @@ import { flushSync } from 'react-dom';
 import CodeMirror from '@uiw/react-codemirror';
 import { EditorView } from '@codemirror/view';
 import { codeLanguage, lightTheme, darkTheme } from '@/lib/code-editor';
-import { compileExpression, PLOT_COLORS } from '@/lib/math-engine';
+import { compileExpression, createEvaluationScope, PLOT_COLORS } from '@/lib/math-engine';
 import { Plot2D, Plot3D } from '@/components/board/MathElement';
 
 type GraphOptions = {
@@ -41,8 +41,10 @@ function createGraph(target: HTMLElement, initial: GraphOptions = {}) {
     }));
     const compiled = Object.fromEntries(exprs.map(e => [e.id, { compiled: compileExpression(e.expression, mode) }]));
     const defaults = Object.fromEntries(Object.values(compiled).flatMap(c => c.compiled.params.map(name => [name, 1])));
-    const Plot = mode === '3d' ? Plot3D : Plot2D;
-    flushSync(() => root.render(<Plot exprs={exprs} compiled={compiled} scope={{ ...defaults, ...options.parameters }} interactive dark={!!options.dark} />));
+    const scope = { ...defaults, ...options.parameters };
+    flushSync(() => root.render(mode === '3d'
+      ? <Plot3D exprs={exprs} compiled={compiled} scope={scope} interactive dark={!!options.dark} adjusting={false} />
+      : <Plot2D exprs={exprs} compiled={compiled} scope={scope} interactive dark={!!options.dark} />));
   };
   render();
   return { update(next: GraphOptions) { options = { ...options, ...next }; render(); }, destroy() { root.unmount(); } };
@@ -78,6 +80,6 @@ style.textContent = `.comata-native{position:relative;box-sizing:border-box}
 document.head.append(style);
 const toolkit = Object.freeze({
   version: 1, createGraph, createCodeEditor,
-  evaluate(expression: string, scope: Record<string, number> = {}) { return compileExpression(expression, '3d').fn(scope); },
+  evaluate(expression: string, scope: Record<string, number> = {}) { return compileExpression(expression, '3d').fn(createEvaluationScope(scope)); },
 });
 Object.defineProperty(window, 'Comata', { value: toolkit, writable: false, configurable: false });

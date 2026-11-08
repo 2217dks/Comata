@@ -1,4 +1,4 @@
-modules = ["nodejs-24", "python-base-3.13"]
+modules = ["nodejs-24"]
 
 [deployment]
 router = "application"
@@ -18,11 +18,6 @@ expertMode = true
 [postMerge]
 path = "scripts/post-merge.sh"
 timeoutMs = 20000
-
-[userenv]
-
-[userenv.shared]
-ADMIN_EMAILS = "2217dks@gmail.com"
 
 [objectStorage]
 defaultBucketID = "replit-objstore-9a91cb94-0540-49a3-a5c9-e16b67b47325"

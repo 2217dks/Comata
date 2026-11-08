@@ -42,7 +42,7 @@ export function loadDoc(snapshot: string): Y.Doc {
 // Row locking makes independent API instances merge against the latest snapshot,
 // rather than overwriting a peer's changes with a stale in-memory document.
 export async function persistUpdate(id: string, userId: string, bytes: Uint8Array, clientId: string) {
-  if (bytes.byteLength > MAX_DOCUMENT_BYTES) throw new LimitError("Notebook exceeds the 10 MB binary document limit.");
+  if (bytes.byteLength > MAX_DOCUMENT_BYTES) throw new LimitError("Notebook exceeds the 10 MiB binary document limit.");
   const conn = await pool.connect();
   try {
     await conn.query("BEGIN");
@@ -63,7 +63,7 @@ export async function persistUpdate(id: string, userId: string, bytes: Uint8Arra
     if (compact) {
       const encoded = Y.encodeStateAsUpdate(doc);
       documentBytes = encoded.byteLength;
-      if (documentBytes > MAX_DOCUMENT_BYTES) throw new LimitError("Notebook exceeds the 10 MB binary document limit.");
+      if (documentBytes > MAX_DOCUMENT_BYTES) throw new LimitError("Notebook exceeds the 10 MiB binary document limit.");
       snapshot = Buffer.from(encoded).toString("base64");
     }
     await conn.query("INSERT INTO comata_notebook_updates (notebook_id, seq, \"update\", user_id, client_id) VALUES ($1,$2,$3,$4,$5)",

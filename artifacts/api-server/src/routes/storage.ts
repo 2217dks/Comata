@@ -5,6 +5,7 @@ import { RequestUploadUrlBody } from "@workspace/api-zod";
 import { requireMember, userId } from "../lib/auth";
 import { membership } from "../lib/notebooks";
 import { ObjectStorageService } from "../lib/objectStorage";
+import { ImageValidationError, MAX_IMAGE_BYTES, validateImageBytes } from "../lib/image-validation";
 
 const router: IRouter = Router();
 const storage = new ObjectStorageService();
@@ -31,7 +32,7 @@ router.post("/storage/uploads/request-url", async (req, res): Promise<void> => {
   }).onConflictDoNothing();
   res.json({ uploadURL: signed.signed_url, objectPath });
 });
-router.get("/storage/objects/*path", async (req, res): Promise<void> => {
+async function getStorageObject(req: import("express").Request, res: import("express").Response): Promise<void> {
   const path = req.params.path;
   const objectPath = `/objects/${Array.isArray(path) ? path.join("/") : path}`;
   const [asset] = await db.select().from(notebookAssetsTable).where(eq(notebookAssetsTable.objectPath, objectPath));
@@ -40,16 +41,37 @@ router.get("/storage/objects/*path", async (req, res): Promise<void> => {
   try {
     const file = await storage.getObjectEntityFile(objectPath);
     const [metadata] = await file.getMetadata();
-    if (Number(metadata.size) !== asset.size || Number(metadata.size) > 10 * 1024 * 1024) {
+    const size = Number(metadata.size);
+    if (!Number.isSafeInteger(size) || size !== asset.size || size > MAX_IMAGE_BYTES) {
       res.status(400).json({ error: "Image upload size did not match its metadata." }); return;
     }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of file.createReadStream()) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += bytes.byteLength;
+      if (total > MAX_IMAGE_BYTES) throw new ImageValidationError("Image exceeds the 10 MiB limit.", 413);
+      chunks.push(bytes);
+    }
+    const bytes = Buffer.concat(chunks, total);
+    if (bytes.byteLength !== asset.size) {
+      res.status(400).json({ error: "Image upload size did not match its metadata." }); return;
+    }
+    validateImageBytes(bytes, asset.contentType, asset.hash);
     res.set({
-      "Content-Type": asset.contentType, "Content-Length": String(metadata.size),
+      "Content-Type": asset.contentType, "Content-Length": String(bytes.byteLength),
       "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
     });
-    file.createReadStream().on("error", () => res.destroy()).pipe(res);
-  } catch {
-    if (!res.headersSent) res.status(404).json({ error: "This image has not finished uploading." });
+    if (req.method === "HEAD") { res.end(); return; }
+    res.send(bytes);
+  } catch (error) {
+    if (res.headersSent) { res.destroy(); return; }
+    if (error instanceof ImageValidationError) {
+      res.status(error.status).json({ error: error.message }); return;
+    }
+    res.status(404).json({ error: "This image has not finished uploading." });
   }
-});
+}
+router.head("/storage/objects/*path", getStorageObject);
+router.get("/storage/objects/*path", getStorageObject);
 export default router;

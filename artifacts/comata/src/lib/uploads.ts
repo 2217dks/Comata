@@ -6,7 +6,7 @@ import { payloadJson, payloadMap } from "./notebook";
 const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const types = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 export async function uploadImage(file: File, notebookId: string): Promise<{ src: string; assetHash: string }> {
-  if (!types.has(file.type) || file.size > 10 * 1024 * 1024 || !file.size) throw new Error("Choose a PNG, JPEG, WebP, or GIF image under 10 MB.");
+  if (!types.has(file.type) || file.size > 10 * 1024 * 1024 || !file.size) throw new Error("Choose a PNG, JPEG, WebP, or GIF image up to 10 MiB.");
   const assetHash = await sha256(new Uint8Array(await file.arrayBuffer()));
   const signed = await requestUploadUrl({
     notebookId, hash: assetHash, name: file.name, size: file.size,
@@ -14,6 +14,8 @@ export async function uploadImage(file: File, notebookId: string): Promise<{ src
   });
   const response = await fetch(signed.uploadURL, { method: "PUT", body: file, headers: { "Content-Type": file.type } });
   if (!response.ok) throw new Error("The image could not be uploaded. Please try again.");
+  const verified = await fetch(`${base}/api/storage${signed.objectPath}`, { method: "HEAD" });
+  if (!verified.ok) throw new Error("The uploaded file is not a valid PNG, JPEG, WebP, or GIF image, or its size/hash did not match.");
   return { src: `${base}/api/storage${signed.objectPath}`, assetHash };
 }
 export async function persistImportedImages(doc: Y.Doc, notebookId: string): Promise<void> {

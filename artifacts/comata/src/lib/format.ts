@@ -75,7 +75,7 @@ export async function exportNotebook(doc: Y.Doc, notebook: NotebookFileMeta): Pr
         const mime = blob.type.split(";")[0];
         if (!MIME_EXT[mime]) throw new Error("Only PNG, JPEG, WebP, and GIF images can be exported.");
         const bytes = new Uint8Array(await blob.arrayBuffer());
-        if (bytes.length > 10 * 1024 * 1024) throw new Error("An image exceeds the 10 MB limit.");
+        if (bytes.length > 10 * 1024 * 1024) throw new Error("An image exceeds the 10 MiB limit.");
         const hash = await sha256(bytes);
         if (!assetHashes.has(hash)) {
           assetBytes += bytes.length;

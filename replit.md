@@ -37,7 +37,7 @@ The user approved adapting the services to this environment rather than keeping 
 
 - Auth keys and storage settings are provisioned by their managed services.
 - `GEMINI_API_KEY` is a server-only user-provided secret for AI Create.
-- `ADMIN_EMAILS` is an owner-configured comma-separated list. Never hardcode personal email addresses or grant the first random registrant admin access. Admins may manage the deny-by-default AI allowlist.
+- `ADMIN_EMAILS` is an owner-configured comma-separated deployment secret. Never hardcode personal email addresses or grant the first random registrant admin access. Admins may manage the deny-by-default AI allowlist.
 - `RUNNER_DOMAIN` points to the trusted external Piston host (bare domain, HTTPS URL, or `/api/v2` base URL). `RUNNER_TOKEN` is sent server-side as `X-Runner-Token` on discovery and execution requests; never expose it to the browser. `PISTON_RUNNER_URL` remains a legacy fallback. There is deliberately no unsandboxed local execution fallback.
 - Code runs are synchronous, limited to one in-flight run per account and five per minute. Runner caps: 10 seconds and 512 MB. AI generation is limited to one in-flight request and 20/hour/account.
 - Collaboration supports multiple API instances. Presence, sliding quotas and fenced run/AI leases are shared through PostgreSQL. Presence expires after 30 seconds with 10-second renewal; updates are limited to 1,800 requests/minute/account. Keep provider deadlines shorter than their leases (60 seconds run / 180 seconds AI). `COMATA_DB_TEST=1 pnpm test` runs disposable development-only persistence and two-process coordination fixtures.

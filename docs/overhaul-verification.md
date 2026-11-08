@@ -238,3 +238,67 @@ security acceptance matrix as complete.
   rejects gap subscriptions, saves through the other worker during the gap,
   and verifies the recovered snapshot plus subsequent live cross-process
   updates. Fault injection exists only in the test driver.
+
+## Phases 6–8: security, math responsiveness, and automated checks
+
+### Phase 6 — configuration and upload checks
+
+- The owner supplied `ADMIN_EMAILS` through the secure secret flow before the
+  plaintext `.replit` setting was removed. The secret is configured; its value
+  is not recorded here. `.env.example` leaves the value blank and `.env` is
+  ignored. The unused local Python module was removed; code still runs only
+  through the configured external runner.
+- Vite now defaults to port `5000` and base path `/`; the runtime error overlay
+  is omitted in production. Comata runtime imports are in `dependencies`,
+  build tools and type packages are in `devDependencies`, SEO copy is real, and
+  the unused Inter request is gone.
+- Infrastructure docs now describe the actual managed autoscale frontend/API,
+  shared PostgreSQL coordination, private App Storage and external runner.
+  There are no checked-in Docker/Compose/Caddy or runner provisioning files.
+  The registered Canvas/mockup artifact was retained.
+- Notebook updates are limited to 10 MiB of decoded binary Yjs data; OpenAPI
+  permits the corresponding maximum 13,981,016 base64 characters. Image
+  requests and `.comata` image assets use the same inclusive 10 MiB binary
+  limit. The API checks actual streamed size, SHA-256 and PNG/JPEG/WebP/GIF
+  signatures on upload verification and again before serving private objects.
+- Verification: OpenAPI codegen, root typecheck, tests and frontend production
+  build passed. Unit tests covered all four image signatures, MIME mismatch,
+  hash mismatch, the exact limit and the generated OpenAPI upload limit.
+
+### Phase 7 — math sampling
+
+- Each compiled expression keeps a reusable mathjs evaluation scope; plotted
+  coordinates and slider values are copied into it without allocating a new
+  scope object per sample. A test confirms evaluations do not mutate the caller
+  scope, and constants remain available to direct compiled-expression calls.
+- 2D explicit plots sample device pixels with DPR capped at 2 and at most 2,048
+  points. Implicit 2D contours cap their grid at 60,000 cells. Slider changes
+  coalesce to one state update per animation frame. During 3D slider adjustment,
+  implicit marching uses `n=12` (2,197 grid points) instead of `n=26`
+  (19,683); explicit surfaces use 32 instead of 64 subdivisions. A full-detail
+  rebuild is debounced by 120 ms after input stops. 3D still renders on actual
+  control/resize/data changes, not an idle animation loop.
+- Measurement: a warmed Node microbenchmark ran 20 renders × 2,000 expression
+  samples. In the recorded run, per-sample scope copies took 18.34 ms and a
+  reused scope took 16.81 ms (1.09×). This is a small, noisy microbenchmark,
+  not a browser latency, GPU, FPS, or device-wide guarantee. The deterministic
+  reductions above are sample/grid counts, not measured frame-time gains.
+
+### Phase 8 — tests and CI
+
+- `pnpm test` includes editor concurrency/undo for both `payload.text` and
+  `payload.source`, same-instance update/metadata notice deduplication, gesture
+  cancel behavior, image byte validation, responsive-sampling limits, and the
+  existing persistence, geometry, code-split, ordering and widget tests.
+- CI runs a frozen pnpm install, full workspace typecheck, tests, API production
+  build and frontend production build.
+- Final local checks passed: frozen install, `pnpm run typecheck`, `pnpm test`,
+  `pnpm --filter @workspace/api-server run build`, and
+  `PORT=5000 BASE_PATH=/ pnpm --filter @workspace/comata run build`.
+- The current root test run had 45 passing tests and 2 skipped database
+  integration tests (`COMATA_DB_TEST` was not enabled). The production frontend
+  build retains existing non-blocking sourcemap and large-chunk warnings.
+- No DOM test harness is installed. The 1,000-pixel slider interaction, native
+  IME, authenticated editor focus, and live 3D quality transition were not
+  browser-tested in this phase; use the manual checklist in
+  `docs/performance-audit.md`.

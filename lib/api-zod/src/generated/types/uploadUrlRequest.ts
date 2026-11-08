@@ -11,6 +11,7 @@ export interface UploadUrlRequest {
   /** @minLength 1 */
   name: string;
   /**
+     * Image bytes; maximum is 10 MiB.
      * @minimum 1
      * @maximum 10485760
      */

@@ -1,6 +1,6 @@
 import * as Y from "yjs";
 
-export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024; // 10 MiB of decoded Yjs update bytes.
 export class ValidationError extends Error { readonly status = 400; }
 export class LimitError extends Error { readonly status = 413; }
 export class AccessError extends Error {

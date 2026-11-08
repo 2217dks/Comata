@@ -39,7 +39,7 @@ router.post("/notebooks", async (req, res): Promise<void> => {
     validateDoc(doc, input.kind);
     const encoded = Y.encodeStateAsUpdate(doc);
     documentBytes = encoded.byteLength;
-    if (documentBytes > MAX_DOCUMENT_BYTES) throw new LimitError("Notebook exceeds the 10 MB binary document limit.");
+    if (documentBytes > MAX_DOCUMENT_BYTES) throw new LimitError("Notebook exceeds the 10 MiB binary document limit.");
     snapshot = Buffer.from(encoded).toString("base64");
   } finally { doc.destroy(); }
   const id = randomUUID();

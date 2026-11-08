@@ -40,7 +40,7 @@ export const ListNotebooksResponse = zod.array(ListNotebooksResponseItem)
 
 export const createNotebookBodyTitleMax = 180;
 
-export const createNotebookBodyInitialUpdateMax = 15000000;
+export const createNotebookBodyInitialUpdateMax = 13981016;
 
 
 
@@ -48,7 +48,7 @@ export const CreateNotebookBody = zod.object({
   "title": zod.string().min(1).max(createNotebookBodyTitleMax),
   "kind": zod.enum(['canvas', 'presentation']),
   "background": zod.enum(['light', 'dark']),
-  "initialUpdate": zod.string().max(createNotebookBodyInitialUpdateMax).optional()
+  "initialUpdate": zod.string().max(createNotebookBodyInitialUpdateMax).optional().describe('Base64-encoded Yjs update; decoded binary limit is 10 MiB.')
 })
 
 export const CreateNotebookResponse = zod.object({
@@ -125,14 +125,14 @@ export const SyncNotebookParams = zod.object({
   "id": zod.coerce.string()
 })
 
-export const syncNotebookBodyUpdateMax = 15000000;
+export const syncNotebookBodyUpdateMax = 13981016;
 
 export const syncNotebookBodyClientIdMax = 100;
 
 
 
 export const SyncNotebookBody = zod.object({
-  "update": zod.string().max(syncNotebookBodyUpdateMax),
+  "update": zod.string().max(syncNotebookBodyUpdateMax).describe('Base64-encoded Yjs update; decoded binary limit is 10 MiB.'),
   "clientId": zod.string().max(syncNotebookBodyClientIdMax)
 })
 
@@ -320,7 +320,7 @@ export const requestUploadUrlBodyHashRegExp = new RegExp('^[a-f0-9]{64}$');
 
 export const RequestUploadUrlBody = zod.object({
   "name": zod.string().min(1),
-  "size": zod.number().int().min(1).max(requestUploadUrlBodySizeMax),
+  "size": zod.number().int().min(1).max(requestUploadUrlBodySizeMax).describe('Image bytes; maximum is 10 MiB.'),
   "contentType": zod.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif']),
   "notebookId": zod.string(),
   "hash": zod.string().regex(requestUploadUrlBodyHashRegExp)

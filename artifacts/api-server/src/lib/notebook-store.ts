@@ -12,7 +12,7 @@ export function storeCache(id: string, doc: Y.Doc, seq: number) {
   if (old && old.doc !== doc) old.doc.destroy();
   cached.delete(id);
   cached.set(id, { doc, seq });
-  // Strict document-count bound. Each accepted document is at most 10 MB encoded.
+  // Strict document-count bound. Each accepted document is at most 10 MiB binary.
   while (cached.size > 4) invalidateStoredDoc(cached.keys().next().value!);
 }
 export function mergeStoredUpdates(snapshot: string, updates: { seq: number; update: string }[]) {

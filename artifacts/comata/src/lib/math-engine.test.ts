@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compileExpression } from './math-engine';
+import { compileExpression, createEvaluationScope } from './math-engine';
+import { plotSampleCount } from './math-sampling';
 import { contour2D, implicitSurface } from './implicit-plot';
 import { canRotate, hitTest } from './geometry';
 import type { ComataElement } from './notebook';
@@ -13,6 +14,10 @@ test('explicit functions and function notation retain their previous meaning', (
     assert.deepEqual(c.params, []);
   }
   assert.equal(compileExpression('f(x,y)=-(x+y)', '3d').fn({ x: 2, y: 3 }), -5);
+  assert.equal(compileExpression('pi + x', '2d').fn({ x: 0 }), Math.PI);
+  const repeated = compileExpression('a * x + pi', '2d');
+  assert.equal(repeated.fn({ a: 2, x: 1 }), 2 + Math.PI);
+  assert.equal(repeated.fn({ a: 3, x: 2 }), 6 + Math.PI);
 });
 test('both sides of implicit equations are evaluated; coordinate symbols are not sliders', () => {
   for (const [expr, mode, scope] of [
@@ -55,6 +60,50 @@ test('unsafe math ASTs and incomplete equations remain rejected', () => {
   for (const expr of ['x=', 'x=1=2', 'import("x")', 'x.constructor', '[1,2]', 'a=1; b=2', 'f(x)=import("x")']) {
     assert.throws(() => compileExpression(expr, '2d'), expr);
   }
+});
+test('compiled plots keep a reusable math scope intact and reuse coordinates without per-sample clones', () => {
+  const compiled = compileExpression('sin(x) + pi + a', '2d');
+  const input = { a: 2 };
+  const sampleScope = createEvaluationScope({ ...input, x: 0 });
+  const original = { ...sampleScope };
+  assert.ok(Number.isFinite(compiled.fn(sampleScope)));
+  assert.deepEqual(sampleScope, original, 'mathjs evaluation leaves its scope unchanged');
+  const samples = plotSampleCount(1000, 2);
+  for (let i = 0; i < samples; i++) {
+    sampleScope.x = i / samples;
+    assert.ok(Number.isFinite(compiled.fn(sampleScope)));
+  }
+  assert.deepEqual(input, { a: 2 });
+  assert.deepEqual(sampleScope, { ...original, x: (samples - 1) / samples });
+
+  const renders = 20;
+  const measure = (reuseScope: boolean) => {
+    const start = performance.now();
+    const shared = createEvaluationScope(input);
+    for (let render = 0; render < renders; render++) {
+      for (let i = 0; i < samples; i++) {
+        const x = i / samples;
+        if (reuseScope) {
+          shared.x = x;
+          compiled.fn(shared);
+        } else {
+          compiled.fn({ ...input, x, pi: Math.PI, PI: Math.PI, e: Math.E, E: Math.E, tau: Math.PI * 2, phi: 1.6180339887 });
+        }
+      }
+    }
+    return performance.now() - start;
+  };
+  measure(false); measure(true);
+  const copiedScopeMs = measure(false);
+  const reusedScopeMs = measure(true);
+  console.log(JSON.stringify({
+    benchmark: 'math plot scope',
+    samplesPerRender: samples,
+    renders,
+    copiedScopeMs: +copiedScopeMs.toFixed(2),
+    reusedScopeMs: +reusedScopeMs.toFixed(2),
+    speedup: +(copiedScopeMs / reusedScopeMs).toFixed(2),
+  }));
 });
 test('interactive elements never rotate, including legacy documents', () => {
   for (const kind of ['code', 'math', 'custom'] as const) {

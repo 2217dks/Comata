@@ -2,7 +2,7 @@ import type { Response } from "express";
 import { randomUUID } from "node:crypto";
 import { pool } from "@workspace/db";
 import { logger } from "./logger";
-import { instanceId, type NotebookNotice } from "./realtime-protocol";
+import { isLocalNotice, noticeForMetadata, type NotebookNotice } from "./realtime-protocol";
 import { updateForNotice } from "./notebook-store";
 import { expirePresence, joinPresence, leavePresence, listPeers, patchPresence, readPeer, touchPresence, type Peer } from "./shared-presence";
 import { pruneLimits } from "./shared-limits";
@@ -92,7 +92,7 @@ async function refreshPeer(notice: Extract<NotebookNotice, { event: "presence" }
 export async function notifyMetadata(id: string, event: "metadata" | "removed" = "metadata") {
   broadcast(id, event, {});
   if (event === "removed") for (const s of rooms.get(id) || []) s.res.end();
-  await pool.query("SELECT pg_notify('comata_notebook_changes', $1)", [JSON.stringify({ id, event, origin: instanceId })]);
+  await pool.query("SELECT pg_notify('comata_notebook_changes', $1)", [JSON.stringify(noticeForMetadata(id, event))]);
 }
 // Only identifiers travel in NOTIFY; delta bytes stay in the update log.
 export async function startRealtime() {
@@ -136,7 +136,7 @@ export async function startRealtime() {
           await refreshPeer(notice);
           return;
         }
-        if (notice.origin === instanceId) return;
+        if (isLocalNotice(notice)) return;
         if (notice.event === "update") {
           const update = await updateForNotice(notice.id, notice.seq);
           broadcast(notice.id, "update", { update, clientId: notice.clientId });

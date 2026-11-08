@@ -16,6 +16,9 @@ export interface NotebookInput {
   title: string;
   kind: NotebookInputKind;
   background: NotebookInputBackground;
-  /** @maxLength 15000000 */
+  /**
+     * Base64-encoded Yjs update; decoded binary limit is 10 MiB.
+     * @maxLength 13981016
+     */
   initialUpdate?: string;
 }

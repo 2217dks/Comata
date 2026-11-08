@@ -3,13 +3,96 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Eye, EyeOff, Plus, RotateCcw, Trash2, Box as BoxIcon, LineChart, Crosshair } from 'lucide-react';
 import type { ComataElement } from '@/lib/notebook';
-import { compileExpression, PLOT_COLORS, type Compiled } from '@/lib/math-engine';
+import { compileExpression, createEvaluationScope, PLOT_COLORS, type Compiled } from '@/lib/math-engine';
+import {
+  boundedDevicePixelRatio, contourGridSize, explicitSurfaceResolution,
+  implicitSurfaceResolution, plotSampleCount, SLIDER_GEOMETRY_DEBOUNCE_MS,
+} from '@/lib/math-sampling';
 import { TexInline } from '@/components/rich-text';
 import { useBoard } from './board-context';
 import { cn } from '@/lib/utils';
 import { contour2D, implicitSurface } from '@/lib/implicit-plot';
 
 type Expr = { id: string; expression: string; color: string; visible: boolean };
+type PlotContext = {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  controls: OrbitControls;
+  group: THREE.Group;
+};
+type CompiledExpressions = Record<string, { compiled: Compiled | null }>;
+
+function rebuild3DSurface(
+  context: PlotContext,
+  exprs: Expr[],
+  compiled: CompiledExpressions,
+  scope: Record<string, number>,
+  dark: boolean,
+  adjusting: boolean,
+) {
+  const { group, renderer, scene, camera } = context;
+  group.children.forEach((obj) => {
+    const renderable = obj as THREE.Mesh;
+    renderable.geometry?.dispose();
+    if (Array.isArray(renderable.material)) renderable.material.forEach(material => material.dispose());
+    else renderable.material?.dispose();
+  });
+  group.clear();
+  const N = explicitSurfaceResolution(adjusting);
+  const R = 4;
+  for (const e of exprs) {
+    const cc = compiled[e.id]?.compiled;
+    if (!e.visible || !cc) continue;
+    const evaluationScope = createEvaluationScope(scope);
+    if (cc.kind === 'implicit') {
+      const vertices = implicitSurface((x, y, z) => {
+        evaluationScope.x = x;
+        evaluationScope.y = y;
+        evaluationScope.z = z;
+        return cc.fn(evaluationScope);
+      }, R, implicitSurfaceResolution(adjusting));
+      // three.js uses vertical Y; notebooks use vertical mathematical Z.
+      for (let i = 0; i < vertices.length; i += 3) {
+        const y = vertices[i + 1];
+        vertices[i + 1] = vertices[i + 2];
+        vertices[i + 2] = y;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+      geo.computeVertexNormals();
+      group.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: e.color, side: THREE.DoubleSide, roughness: 0.65 })));
+      continue;
+    }
+    const geo = new THREE.PlaneGeometry(R * 2, R * 2, N, N);
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const base = new THREE.Color(e.color);
+    const shaded = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = -pos.getY(i);
+      evaluationScope.x = x;
+      evaluationScope.y = y;
+      let z: number;
+      try { z = cc.fn(evaluationScope); } catch { z = NaN; }
+      if (!isFinite(z)) z = 0;
+      z = Math.max(-8, Math.min(8, z));
+      pos.setXYZ(i, x, z, y);
+      const t = (z + 4) / 8;
+      shaded.copy(base).offsetHSL(0, 0, (t - 0.5) * 0.35);
+      colors[i * 3] = shaded.r;
+      colors[i * 3 + 1] = shaded.g;
+      colors[i * 3 + 2] = shaded.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.05, transparent: true, opacity: 0.93 });
+    group.add(new THREE.Mesh(geo, mat));
+    const wire = new THREE.LineSegments(new THREE.WireframeGeometry(geo), new THREE.LineBasicMaterial({ color: dark ? 0xffffff : 0x1d2638, transparent: true, opacity: 0.08 }));
+    group.add(wire);
+  }
+  renderer.render(scene, camera);
+}
 
 /** Compiles each expression; keeps the last good compile when the current text fails. */
 function useCompiled(exprs: Expr[], drafts: Record<string, string>, mode: '2d' | '3d') {
@@ -51,9 +134,9 @@ export function Plot2D({ exprs, compiled, scope, interactive, dark }: {
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
-    const dpr = window.devicePixelRatio || 1;
-    cv.width = size.w * dpr;
-    cv.height = size.h * dpr;
+    const dpr = boundedDevicePixelRatio(window.devicePixelRatio || 1);
+    cv.width = Math.round(size.w * dpr);
+    cv.height = Math.round(size.h * dpr);
     const ctx = cv.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.w, size.h);
@@ -87,17 +170,27 @@ export function Plot2D({ exprs, compiled, scope, interactive, dark }: {
       ctx.strokeStyle = e.color; ctx.lineWidth = 2.5; ctx.lineJoin = 'round';
       ctx.beginPath();
       if (c.kind === 'implicit') {
-        const lines = contour2D((x, y) => c.fn({ ...scope, x, y }), { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, Math.max(2, Math.ceil(size.w / 7)), Math.max(2, Math.ceil(size.h / 7)));
+        const evaluationScope = createEvaluationScope(scope);
+        const grid = contourGridSize(size.w, size.h, dpr);
+        const lines = contour2D((x, y) => {
+          evaluationScope.x = x;
+          evaluationScope.y = y;
+          return c.fn(evaluationScope);
+        }, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, grid.columns, grid.rows);
         for (const [a, b] of lines) { ctx.moveTo(toSx(a[0]), toSy(a[1])); ctx.lineTo(toSx(b[0]), toSy(b[1])); }
         ctx.stroke();
         continue;
       }
+      const evaluationScope = createEvaluationScope(scope);
       let pen = false;
       let prevY = 0;
-      for (let px = 0; px <= size.w; px += 1) {
+      const samples = plotSampleCount(size.w, dpr);
+      for (let i = 0; i < samples; i++) {
+        const px = i * size.w / (samples - 1);
         const x = cx + (px - size.w / 2) / scale;
         let y: number;
-        try { y = c.fn({ ...scope, x }); } catch { y = NaN; }
+        evaluationScope.x = x;
+        try { y = c.fn(evaluationScope); } catch { y = NaN; }
         const sy = toSy(y);
         if (!isFinite(y) || (pen && Math.abs(sy - prevY) > size.h * 2)) { pen = false; continue; }
         if (!pen) { ctx.moveTo(px, sy); pen = true; } else ctx.lineTo(px, sy);
@@ -147,11 +240,11 @@ export function Plot2D({ exprs, compiled, scope, interactive, dark }: {
   );
 }
 
-export function Plot3D({ exprs, compiled, scope, interactive, dark }: {
-  exprs: Expr[]; compiled: Record<string, { compiled: Compiled | null }>; scope: Record<string, number>; interactive: boolean; dark: boolean;
+export function Plot3D({ exprs, compiled, scope, interactive, dark, adjusting }: {
+  exprs: Expr[]; compiled: Record<string, { compiled: Compiled | null }>; scope: Record<string, number>; interactive: boolean; dark: boolean; adjusting: boolean;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const ctx = useRef<{ renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; group: THREE.Group } | null>(null);
+  const ctx = useRef<PlotContext | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -217,48 +310,20 @@ export function Plot3D({ exprs, compiled, scope, interactive, dark }: {
 
   useEffect(() => {
     const c = ctx.current;
+    if (!c || !adjusting) return;
+    rebuild3DSurface(c, exprs, compiled, scope, dark, true);
+  }, [exprs, compiled, scope, dark, adjusting]);
+
+  useEffect(() => {
+    if (adjusting) return;
+    const c = ctx.current;
     if (!c) return;
-    c.group.children.forEach((m) => { const mesh = m as THREE.Mesh; mesh.geometry?.dispose(); (mesh.material as THREE.Material)?.dispose(); });
-    c.group.clear();
-    const N = 64, R = 4;
-    for (const e of exprs) {
-      const cc = compiled[e.id]?.compiled;
-      if (!e.visible || !cc) continue;
-      if (cc.kind === 'implicit') {
-        const vertices = implicitSurface((x, y, z) => cc.fn({ ...scope, x, y, z }));
-        // three.js uses vertical Y; notebooks use vertical mathematical Z.
-        for (let i = 0; i < vertices.length; i += 3) [vertices[i + 1], vertices[i + 2]] = [vertices[i + 2], vertices[i + 1]];
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-        geo.computeVertexNormals();
-        c.group.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: e.color, side: THREE.DoubleSide, roughness: 0.65 })));
-        continue;
-      }
-      const geo = new THREE.PlaneGeometry(R * 2, R * 2, N, N);
-      const pos = geo.attributes.position;
-      const colors: number[] = [];
-      const base = new THREE.Color(e.color);
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i), y = -pos.getY(i);
-        let z: number;
-        try { z = cc.fn({ ...scope, x, y }); } catch { z = NaN; }
-        if (!isFinite(z)) z = 0;
-        z = Math.max(-8, Math.min(8, z));
-        pos.setXYZ(i, x, z, y);
-        const t = (z + 4) / 8;
-        const col = base.clone().offsetHSL(0, 0, (t - 0.5) * 0.35);
-        colors.push(col.r, col.g, col.b);
-      }
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      geo.computeVertexNormals();
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.05, transparent: true, opacity: 0.93 });
-      c.group.add(new THREE.Mesh(geo, mat));
-      const wire = new THREE.LineSegments(new THREE.WireframeGeometry(geo), new THREE.LineBasicMaterial({ color: dark ? 0xffffff : 0x1d2638, transparent: true, opacity: 0.08 }));
-      c.group.add(wire);
-    }
-    // Render the rebuilt surface now rather than exposing an empty first frame.
-    c.renderer.render(c.scene, c.camera);
-  }, [exprs, compiled, scope, dark]);
+    const timer = window.setTimeout(() => {
+      if (ctx.current !== c) return;
+      rebuild3DSurface(c, exprs, compiled, scope, dark, false);
+    }, SLIDER_GEOMETRY_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [exprs, compiled, scope, dark, adjusting]);
 
   if (failed) return <div className="grid h-full place-items-center text-xs text-muted-foreground">WebGL is unavailable in this browser.</div>;
   return (
@@ -279,8 +344,33 @@ export const MathElement = memo(function MathElement({ el, interactive }: { el: 
   const sharedSliders: Record<string, number> = useMemo(() => p.sliders ?? {}, [p.sliders]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [local, setLocal] = useState<Record<string, number>>({});
+  const [sliderActive, setSliderActive] = useState(false);
+  const pendingLocal = useRef<Record<string, number>>({});
+  const sliderFrame = useRef<number | null>(null);
   const compiled = useCompiled(exprs, drafts, mode);
   const editable = interactive && board.canEdit;
+
+  useEffect(() => () => {
+    if (sliderFrame.current !== null) cancelAnimationFrame(sliderFrame.current);
+  }, []);
+
+  const queueLocalValue = (key: string, value: number) => {
+    pendingLocal.current[key] = value;
+    if (sliderFrame.current !== null) return;
+    sliderFrame.current = requestAnimationFrame(() => {
+      sliderFrame.current = null;
+      const pending = pendingLocal.current;
+      pendingLocal.current = {};
+      setLocal((current) => ({ ...current, ...pending }));
+    });
+  };
+
+  const resetLocal = () => {
+    if (sliderFrame.current !== null) cancelAnimationFrame(sliderFrame.current);
+    sliderFrame.current = null;
+    pendingLocal.current = {};
+    setLocal({});
+  };
 
   const params = useMemo(() => {
     const s = new Set<string>();
@@ -401,8 +491,13 @@ export const MathElement = memo(function MathElement({ el, interactive }: { el: 
                   step={0.05}
                   disabled={!interactive}
                   value={scope[k]}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onChange={(e) => setLocal((l) => ({ ...l, [k]: Number(e.target.value) }))}
+                  onPointerDown={(e) => { e.stopPropagation(); setSliderActive(true); }}
+                  onPointerUp={(e) => { e.stopPropagation(); setSliderActive(false); }}
+                  onPointerCancel={() => setSliderActive(false)}
+                  onKeyDown={() => setSliderActive(true)}
+                  onKeyUp={() => setSliderActive(false)}
+                  onBlur={() => setSliderActive(false)}
+                  onChange={(e) => queueLocalValue(k, Number(e.target.value))}
                   className="h-1 min-w-0 flex-1 accent-[#ec5a3b]"
                   data-testid={`slider-${k}-${el.id}`}
                 />
@@ -410,7 +505,7 @@ export const MathElement = memo(function MathElement({ el, interactive }: { el: 
               </label>
             ))}
             {Object.keys(local).length > 0 && (
-              <button type="button" onClick={() => setLocal({})} className="inline-flex items-center gap-1 text-[10px] opacity-60 hover:opacity-100" data-testid={`button-reset-sliders-${el.id}`}>
+              <button type="button" onClick={resetLocal} className="inline-flex items-center gap-1 text-[10px] opacity-60 hover:opacity-100" data-testid={`button-reset-sliders-${el.id}`}>
                 <RotateCcw className="h-3 w-3" /> reset
               </button>
             )}
@@ -419,7 +514,7 @@ export const MathElement = memo(function MathElement({ el, interactive }: { el: 
       </div>
       <div className="relative min-w-0 flex-1">
         {mode === '3d' ? (
-          <Plot3D exprs={exprs} compiled={compiled} scope={scope} interactive={interactive} dark={board.dark} />
+          <Plot3D exprs={exprs} compiled={compiled} scope={scope} interactive={interactive} dark={board.dark} adjusting={sliderActive} />
         ) : (
           <Plot2D exprs={exprs} compiled={compiled} scope={scope} interactive={interactive} dark={board.dark} />
         )}

@@ -90,7 +90,10 @@ export interface NotebookInput {
   title: string;
   kind: NotebookInputKind;
   background: NotebookInputBackground;
-  /** @maxLength 15000000 */
+  /**
+     * Base64-encoded Yjs update; decoded binary limit is 10 MiB.
+     * @maxLength 13981016
+     */
   initialUpdate?: string;
 }
 
@@ -114,7 +117,10 @@ export interface NotebookUpdate {
 }
 
 export interface DocUpdate {
-  /** @maxLength 15000000 */
+  /**
+     * Base64-encoded Yjs update; decoded binary limit is 10 MiB.
+     * @maxLength 13981016
+     */
   update: string;
   /** @maxLength 100 */
   clientId: string;
@@ -251,6 +257,7 @@ export interface UploadUrlRequest {
   /** @minLength 1 */
   name: string;
   /**
+     * Image bytes; maximum is 10 MiB.
      * @minimum 1
      * @maximum 10485760
      */

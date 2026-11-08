@@ -3,3 +3,4 @@
 - [Browser test dropdown rewriting](browser-test-dropdowns.md) — inspect external bb-customSelect wrappers before treating React removeChild errors as application bugs.
 - [Collaboration deployment constraint](collaboration-deployment.md) — autoscale must remain supported; a single-server deployment is not an acceptable shortcut.
 - [OpenAPI parameter generation](openapi-parameter-generation.md) — mixing path and query parameters can collide in the generated Zod/type barrel.
+- [Validated Replit config edits](replit-config-validation.md) — reserved `.replit` changes require the validated replace callback, not direct edits.

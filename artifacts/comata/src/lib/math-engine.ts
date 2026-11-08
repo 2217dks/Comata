@@ -33,6 +33,11 @@ export type Compiled = {
   tex: string;
 };
 
+/** Build a reusable scope once per plotted expression, not once per sample. */
+export function createEvaluationScope(scope: Record<string, number> = {}): Record<string, number> {
+  return { pi: Math.PI, PI: Math.PI, e: Math.E, E: Math.E, tau: Math.PI * 2, phi: 1.6180339887, ...scope };
+}
+
 export function stripLhs(expr: string) {
   const m = /^\s*(?:[a-zA-Z]\s*(?:\(\s*[a-zA-Z](?:\s*,\s*[a-zA-Z])?\s*\))?)\s*=(?!=)\s*(.*)$/.exec(expr);
   return m ? m[1] : expr;
@@ -85,6 +90,10 @@ export function compileExpression(expr: string, mode: '2d' | '3d'): Compiled {
     }
   });
   const code = node.compile();
+  const evaluationScope: Record<string, number> = {
+    pi: Math.PI, PI: Math.PI, e: Math.E, E: Math.E, tau: Math.PI * 2, phi: 1.6180339887,
+  };
+  const scopeNames = [...new Set([...params, ...indep])];
   const tex = (() => {
     try {
       if (sides.length === 2) return `${parse(sides[0]).toTex({ parenthesis: 'keep' })} = ${rhsNode.toTex({ parenthesis: 'keep' })}`;
@@ -95,7 +104,11 @@ export function compileExpression(expr: string, mode: '2d' | '3d'): Compiled {
   return {
     kind: explicit ? 'explicit' : 'implicit',
     fn: (scope) => {
-      const v = code.evaluate({ pi: Math.PI, PI: Math.PI, e: Math.E, E: Math.E, tau: Math.PI * 2, phi: 1.6180339887, ...scope });
+      for (const name of scopeNames) {
+        if (Object.prototype.hasOwnProperty.call(scope, name)) evaluationScope[name] = scope[name];
+        else delete evaluationScope[name];
+      }
+      const v = code.evaluate(evaluationScope);
       return typeof v === 'number' ? v : Number(v);
     },
     params: [...params],

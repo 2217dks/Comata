@@ -94,6 +94,35 @@ completed, plus the local composition-emulation check and its limitations:
 - No production throughput, authenticated multi-session benchmark, mobile-device
   FPS trace or guarantee about arbitrary AI-generated programs is claimed.
 
+## Math sampling and slider responsiveness
+
+- Plot evaluation now reuses a per-expression mathjs scope rather than creating
+  a fresh `{ ...scope, x, y, z }` object for every sample. A warmed Node
+  microbenchmark for 20 × 2,000 samples measured 18.34 ms with per-sample
+  copies and 16.81 ms with a reused scope (1.09× in that run). This is noisy
+  microbenchmark evidence only; it does not establish browser or GPU latency.
+- 2D sampling uses device pixels (DPR capped at 2), with at most 2,048 explicit
+  samples and 60,000 implicit contour cells. Slider-driven 3D previews use
+  `n=12` implicit marching / 32 explicit subdivisions; full detail is
+  `n=26` / 64 subdivisions and is rebuilt 120 ms after input stops. These are
+  deterministic sample-count bounds, not measured frame-time improvements.
+- Three.js still draws only for controls, resize and data changes; no idle RAF
+  loop was added. No browser slider trace or GPU performance measurement was
+  run. The signed-in app UI is not covered by the automated tests.
+
+### Remaining manual math/editor checks
+
+1. On a 1,000-CSS-pixel plot, drag a slider continuously and confirm the value
+   tracks input, with no more than one React update per animation frame.
+2. In 3D, confirm the preview stays responsive during drag and the full-detail
+   surface replaces it after the 120 ms quiet period; leave the graph idle and
+   confirm it does not schedule continuous animation frames.
+3. Repeat with implicit and explicit equations, high-DPI display scaling, and
+   inside an opaque generated-widget frame.
+4. Run the remaining authenticated editor checks listed above, especially
+   OS-native IME, focus in viewer/present mode, and divider resizing at multiple
+   zoom and `uiScale` values.
+
 ## Subsequent collaboration overhaul
 
 See `docs/overhaul-verification.md` for the phased persistence and transient

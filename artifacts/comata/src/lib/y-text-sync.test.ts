@@ -44,6 +44,41 @@ test("concurrent insertions into the same Y.Text both survive merging", () => {
   right.destroy();
 });
 
+for (const field of ["text", "source"]) {
+  test(`concurrent ${field} editor inserts converge and undo remains local`, () => {
+    const left = new Y.Doc();
+    const right = new Y.Doc();
+    const makeText = (doc: Y.Doc) => {
+      const payload = new Y.Map<unknown>();
+      const text = new Y.Text("ab");
+      payload.set(field, text);
+      doc.getMap("elements").set("editor", payload);
+      return text;
+    };
+    const leftText = makeText(left);
+    Y.applyUpdate(right, Y.encodeStateAsUpdate(left));
+    const rightText = right.getMap<Y.Map<Y.Text>>("elements").get("editor")!.get(field)!;
+    const undo = new Y.UndoManager(leftText, { trackedOrigins: new Set(["local"]) });
+
+    left.transact(() => leftText.insert(1, "L"), "local");
+    right.transact(() => rightText.insert(1, "R"), "local");
+    const leftUpdate = Y.encodeStateAsUpdate(left);
+    const rightUpdate = Y.encodeStateAsUpdate(right);
+    Y.applyUpdate(left, rightUpdate, "remote");
+    Y.applyUpdate(right, leftUpdate, "remote");
+    assert.equal(leftText.toString(), rightText.toString());
+    assert.ok(leftText.toString().includes("L") && leftText.toString().includes("R"));
+
+    undo.undo();
+    Y.applyUpdate(right, Y.encodeStateAsUpdate(left), "remote");
+    assert.equal(leftText.toString(), "aRb");
+    assert.equal(rightText.toString(), "aRb");
+    undo.destroy();
+    left.destroy();
+    right.destroy();
+  });
+}
+
 test("local text undo removes only the local edit and keeps a remote insertion", () => {
   const doc = new Y.Doc();
   const elements = doc.getMap<Y.Map<unknown>>("elements");
