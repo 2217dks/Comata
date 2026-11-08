@@ -1,8 +1,11 @@
-import { pgTable, text, boolean, timestamp, integer, primaryKey, bigserial, uniqueIndex, index, jsonb } from "drizzle-orm/pg-core";
+import { pgSchema, text, boolean, timestamp, integer, primaryKey, bigserial, uniqueIndex, index, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
+import { databaseSchema } from "./config";
 
-export const notebooksTable = pgTable("comata_notebooks", {
+export const comataSchema = pgSchema(databaseSchema);
+
+export const notebooksTable = comataSchema.table("comata_notebooks", {
   id: text("id").primaryKey(),
   ownerId: text("owner_id").notNull(),
   title: text("title").notNull(),
@@ -25,7 +28,7 @@ export const notebookMetaColumns = {
   allowViewerRuns: notebooksTable.allowViewerRuns, shareRole: notebooksTable.shareRole,
   shareToken: notebooksTable.shareToken, createdAt: notebooksTable.createdAt, updatedAt: notebooksTable.updatedAt,
 };
-export const notebookUpdatesTable = pgTable("comata_notebook_updates", {
+export const notebookUpdatesTable = comataSchema.table("comata_notebook_updates", {
   id: bigserial("id", { mode: "number" }).primaryKey(),
   notebookId: text("notebook_id").notNull().references(() => notebooksTable.id, { onDelete: "cascade" }),
   seq: integer("seq").notNull(),
@@ -34,16 +37,16 @@ export const notebookUpdatesTable = pgTable("comata_notebook_updates", {
   clientId: text("client_id").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [uniqueIndex("comata_notebook_updates_nb_seq").on(t.notebookId, t.seq)]);
-export const notebookMembersTable = pgTable("comata_notebook_members", {
+export const notebookMembersTable = comataSchema.table("comata_notebook_members", {
   notebookId: text("notebook_id").notNull().references(() => notebooksTable.id, { onDelete: "cascade" }),
   userId: text("user_id").notNull(),
   role: text("role").notNull(),
 }, t => [primaryKey({ columns: [t.notebookId, t.userId] })]);
-export const aiAccessTable = pgTable("comata_ai_access", {
+export const aiAccessTable = comataSchema.table("comata_ai_access", {
   email: text("email").primaryKey(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
-export const generatedElementsTable = pgTable("comata_generated_elements", {
+export const generatedElementsTable = comataSchema.table("comata_generated_elements", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull(),
   title: text("title").notNull(),
@@ -53,7 +56,7 @@ export const generatedElementsTable = pgTable("comata_generated_elements", {
   specVersion: integer("spec_version").notNull().default(1),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
-export const notebookAssetsTable = pgTable("comata_notebook_assets", {
+export const notebookAssetsTable = comataSchema.table("comata_notebook_assets", {
   objectPath: text("object_path").primaryKey(),
   notebookId: text("notebook_id").notNull().references(() => notebooksTable.id, { onDelete: "cascade" }),
   hash: text("hash").notNull(),
@@ -64,7 +67,7 @@ export const insertNotebookSchema = createInsertSchema(notebooksTable).omit({ cr
 export type InsertNotebook = z.infer<typeof insertNotebookSchema>;
 
 // Ephemeral shared coordination, never document state or execution inputs.
-export const presenceTable = pgTable("comata_presence", {
+export const presenceTable = comataSchema.table("comata_presence", {
   notebookId: text("notebook_id").notNull().references(() => notebooksTable.id, { onDelete: "cascade" }),
   userId: text("user_id").notNull(),
   clientId: text("client_id").notNull(),
@@ -73,7 +76,7 @@ export const presenceTable = pgTable("comata_presence", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [primaryKey({ columns: [t.notebookId, t.userId, t.clientId] }), index("comata_presence_expiry").on(t.updatedAt)]);
 
-export const limitsTable = pgTable("comata_limits", {
+export const limitsTable = comataSchema.table("comata_limits", {
   scope: text("scope").notNull(),
   userId: text("user_id").notNull(),
   attempts: jsonb("attempts").$type<number[]>().notNull().default([]),

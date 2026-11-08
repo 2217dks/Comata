@@ -5,4 +5,4 @@
 - [OpenAPI parameter generation](openapi-parameter-generation.md) — mixing path and query parameters can collide in the generated Zod/type barrel.
 - [Validated Replit config edits](replit-config-validation.md) — reserved `.replit` changes require the validated replace callback, not direct edits.
 - [Liveblocks collaboration boundary](liveblocks-collaboration.md) — active Yjs sync and presence use private Liveblocks rooms; PostgreSQL retains metadata and validated checkpoints.
-- [Supabase environment isolation](supabase-environments.md) — never point preview or development database traffic at production; use a separate Supabase development database.
+- [Supabase environment isolation](supabase-environments.md) — keep preview rows in `comata_dev` and production rows in `public` within the single Supabase project.

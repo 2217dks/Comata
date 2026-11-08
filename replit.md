@@ -21,15 +21,15 @@ The later user correction list in `attached_assets/Pasted-1-Canvas-Interactions-
 The newer `attached_assets/Improvements-and-fixes_1794076598346.md` requires phased changes with verification between phases. Its gesture rule overrides the original live-geometry syncing rule: drag/resize/rotate/endpoint previews are local; commit once on release.
 In particular: no frames, no follow mode, presentation uses separate 1920×1080 page coordinate spaces, and present playback is local. Stdin and run results are private and ephemeral, not shared, stored, or exported.
 
-The user approved adapting the services to this environment rather than keeping the original Supabase/Liveblocks/Better-Auth topology. The user later chose Supabase for the production PostgreSQL database while keeping the app hosted on Replit. This is not permission to reduce the specified notebook behavior.
+The user approved adapting the services to this environment rather than keeping the original Supabase/Liveblocks/Better-Auth topology. The user chose Supabase for all PostgreSQL storage while keeping the app hosted on Replit. Supabase Free is limited to one project, so development and production are isolated by PostgreSQL schema (`comata_dev` and `public`) within that project. This is not permission to reduce the specified notebook behavior.
 
 ## Stack & boundaries
 
 - React + Vite frontend at `artifacts/comata`.
 - Express API at `artifacts/api-server`, mounted at `/api`.
 - Clerk handles identity and browser-cookie authentication; no local password/session implementation.
-- Development uses Replit-managed PostgreSQL; the published API uses Supabase PostgreSQL through the shared Session pooler, selected by `COMATA_DATABASE_PROVIDER`. Drizzle holds notebook metadata, membership, allowlist, generated-library rows, asset metadata, and opaque base64 Yjs checkpoints plus ordered deltas. Never model element geometry in SQL.
-- Yjs is element/page state truth. Liveblocks rooms carry realtime document updates and presence; server-issued access tokens require current Clerk notebook membership and grant only that private room. Supabase/Replit PostgreSQL stores notebook metadata and periodic validated Yjs checkpoints (about every 10 seconds while editing); execution reads the live Yjs document. Seed legacy database documents into Liveblocks with missing CRDT operations only. Keep the Liveblocks secret on the API server; never use a public room or fall back to the retired SSE transport.
+- Development and production use the same Supabase project but isolated PostgreSQL schemas: development uses `comata_dev`, production uses `public`. Never connect app code or schema tools to Replit PostgreSQL. Drizzle holds notebook metadata, membership, allowlist, generated-library rows, asset metadata, and opaque base64 Yjs checkpoints plus ordered deltas. Never model element geometry in SQL.
+- Yjs is element/page state truth. Liveblocks rooms carry realtime document updates and presence; server-issued access tokens require current Clerk notebook membership and grant only that private room. Supabase stores notebook metadata and periodic validated Yjs checkpoints (about every 10 seconds while editing); execution reads the live Yjs document. Seed legacy database documents into Liveblocks with missing CRDT operations only. Keep the Liveblocks secret on the API server; never use a public room or fall back to the retired SSE transport.
 - App Storage holds image bytes; database rows contain notebook-scoped content hashes and object paths. Upload directly to signed URLs, not through the API.
 - CodeMirror handles source editing; math.js/KaTeX/Canvas2D/three.js handle mathematics.
 - `.comata` is a ZIP with `manifest.json`, `doc.yjs`, `notebook.db` (real SQLite structured payload tables), and content-hashed image assets.
@@ -38,9 +38,10 @@ The user approved adapting the services to this environment rather than keeping 
 ## Configuration
 
 - Auth keys and storage settings are provisioned by their managed services.
-- `SUPABASE_DATABASE_URL` is a server-only secret. Production selects it only
-  when `COMATA_DATABASE_PROVIDER=supabase`; development defaults to Replit's
-  `DATABASE_URL`.
+- `SUPABASE_DATABASE_URL` is a server-only secret used by API and schema tools
+  in both environments. Development uses `comata_dev`; production uses
+  `public`. The app's database pool restricts `search_path` to the selected
+  schema so preview requests cannot fall through to production tables.
 - `LIVEBLOCKS_SECRET_KEY` is required in the development and production API
   environments. Realtime collaboration content and presence are hosted by
   Liveblocks; PostgreSQL retains validated checkpoints and notebook metadata.

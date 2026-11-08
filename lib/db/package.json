@@ -8,8 +8,9 @@
     "./schema": "./src/schema/index.ts"
   },
   "scripts": {
-    "push": "drizzle-kit push --config ./drizzle.config.ts",
-    "push-force": "drizzle-kit push --force --config ./drizzle.config.ts"
+    "push": "pnpm run push:dev",
+    "push:dev": "COMATA_DB_SCHEMA=comata_dev NODE_ENV=development drizzle-kit push --config ./drizzle.config.ts && COMATA_DB_SCHEMA=comata_dev node ./scripts/secure-schema.mjs",
+    "push:production": "COMATA_DB_SCHEMA=public NODE_ENV=production drizzle-kit push --config ./drizzle.config.ts && COMATA_DB_SCHEMA=public node ./scripts/secure-schema.mjs"
   },
   "dependencies": {
     "drizzle-orm": "catalog:",

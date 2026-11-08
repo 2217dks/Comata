@@ -1,28 +1,19 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import * as schema from "./schema";
+import { databaseSchema } from "./schema/config";
 
 const { Pool } = pg;
 
-const databaseProvider = process.env.COMATA_DATABASE_PROVIDER ?? "replit";
-if (databaseProvider !== "replit" && databaseProvider !== "supabase") {
-  throw new Error(`Unsupported COMATA_DATABASE_PROVIDER: "${databaseProvider}".`);
-}
-
-const connectionString =
-  databaseProvider === "supabase"
-    ? process.env.SUPABASE_DATABASE_URL
-    : process.env.DATABASE_URL;
+const connectionString = process.env.SUPABASE_DATABASE_URL;
 
 if (!connectionString) {
-  throw new Error(
-    databaseProvider === "supabase"
-      ? "SUPABASE_DATABASE_URL must be set when COMATA_DATABASE_PROVIDER=supabase."
-      : "DATABASE_URL must be set. Did you forget to provision a database?",
-  );
+  throw new Error("SUPABASE_DATABASE_URL must be set. Database access is only supported through Supabase.");
 }
 
-export const pool = new Pool({ connectionString });
+// Limit search_path to the selected schema so missing development tables can
+// never resolve to production's public tables.
+export const pool = new Pool({ connectionString, options: `-c search_path=${databaseSchema}` });
 export const db = drizzle(pool, { schema });
 
 export * from "./schema";

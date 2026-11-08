@@ -1,14 +1,16 @@
 import { defineConfig } from "drizzle-kit";
 import path from "path";
+import { databaseSchema } from "./src/schema/config";
 
-if (!process.env.DATABASE_URL) {
-  throw new Error("DATABASE_URL, ensure the database is provisioned");
+if (!process.env.SUPABASE_DATABASE_URL) {
+  throw new Error("SUPABASE_DATABASE_URL must be set to manage the Supabase schema.");
 }
 
 export default defineConfig({
   schema: path.join(__dirname, "./src/schema/index.ts"),
   dialect: "postgresql",
+  schemaFilter: [databaseSchema],
   dbCredentials: {
-    url: process.env.DATABASE_URL,
+    url: process.env.SUPABASE_DATABASE_URL,
   },
 });
