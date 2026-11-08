@@ -114,8 +114,10 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/DocUpdate" }
       responses:
+        "410":
+          description: Legacy sync route retired. Clients should reload and connect through Liveblocks.
         "200":
-          description: Persisted Yjs update
+          description: Legacy response retained for older clients
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SyncResult" }
@@ -131,21 +133,13 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
+        "410":
+          description: Legacy event stream retired. Clients should reload and connect through Liveblocks.
         "200":
-          description: >-
-            Cookie-authenticated SSE stream. snapshot and update carry Yjs bytes.
-            presence is an initial peer array. peer is a single delta
-            {userId, clientId, peer}, with peer null for departures.
-            metadata invalidates notebook metadata; removed terminates access;
-            reconnect requests normal rehydration. Presence is shared across servers
-            with a 30-second TTL. clientId identifies the tab.
+          description: Legacy SSE stream retained for older clients
           content:
             text/event-stream:
               schema: { type: string }
-        "503":
-          description: Database notification listener is not ready. Reconnect for a fresh snapshot.
-          headers:
-            Retry-After: { schema: { type: integer }, description: Seconds before reconnecting. }
   /notebooks/{id}/presence:
     post:
       operationId: sendPresence
@@ -157,6 +151,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/PresenceInput" }
       responses:
+        "410": { description: Presence has moved to Liveblocks. Reload the notebook to reconnect. }
         "204": { description: Presence broadcast }
   /join:
     post:

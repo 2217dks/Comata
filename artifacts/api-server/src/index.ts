@@ -1,6 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
-import { startRealtime } from "./lib/realtime";
+import { pruneLimits } from "./lib/shared-limits";
 
 const rawPort = process.env["PORT"];
 
@@ -23,5 +23,10 @@ app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
-  void startRealtime();
+  // Realtime cleanup used to run beside the old PostgreSQL listener. Keep
+  // sliding-limit rows bounded now that Liveblocks owns collaboration sockets.
+  const maintenance = setInterval(() => {
+    void pruneLimits().catch(err => logger.warn({ err }, "Could not prune expired account limits"));
+  }, 60_000);
+  maintenance.unref();
 });

@@ -80,12 +80,16 @@ function seedDemo(doc: Y.Doc) {
   }, REMOTE);
 }
 
-export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?: boolean } = {}) {
+export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?: boolean; memberKey?: string | null } = {}) {
   const demo = options.demo === true;
   const readOnly = options.readOnly === true;
+  const memberKey = options.memberKey;
   const queryClient = useQueryClient();
   const clientId = useMemo(() => crypto.randomUUID(), [id]);
-  const connection = useMemo(() => demo ? null : createNotebookConnection(id, clientId), [id, demo, clientId]);
+  const connection = useMemo(
+    () => demo || !memberKey ? null : createNotebookConnection(id, clientId),
+    [id, demo, clientId, memberKey],
+  );
   const doc = useMemo(() => connection?.doc ?? new Y.Doc(), [connection]);
   const projectionCache = useMemo(() => new WeakMap<Y.Map<any>, ComataElement>(), [doc]);
   const undoManager = useMemo(() => new Y.UndoManager([doc.getMap("elements"), doc.getArray("pages")], {
@@ -110,9 +114,11 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
     const refreshStatus = () => {
       if (stopped || !connection || terminalFailure) return;
       const state = connection.room.getStatus();
+      const sync = connection.provider.getStatus();
+      // If a previously synchronized Yjs document is restored from IndexedDB
+      // while offline, let its owner keep editing until Liveblocks reconnects.
+      if (sync !== "loading") readyRef.current = true;
       if (state === "connected") {
-        const sync = connection.provider.getStatus();
-        if (sync !== "loading") readyRef.current = true;
         setStatus(sync === "loading" ? "connecting" : sync === "synchronized" ? "saved" : "saving");
         setError(backupError);
       } else {
@@ -186,10 +192,12 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
       }));
       unsubscribers.push(room.subscribe("error", event => {
         setError(event.message);
-        if (event.code === 4001 || event.code === 4005 || event.code === 4006) {
+        if (event.context.type === "ROOM_CONNECTION_ERROR" && event.context.code === 4001) {
           terminalFailure = true; readyRef.current = false; setPeers([]); room.disconnect();
+          setStatus("error");
+        } else if (event.context.type === "ROOM_CONNECTION_ERROR") {
+          setStatus("offline");
         }
-        setStatus("error");
       }));
       unsubscribers.push(room.subscribe("others", others => {
         setPeers(others.map(peer => ({

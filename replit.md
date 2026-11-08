@@ -29,7 +29,7 @@ The user approved adapting the services to this environment rather than keeping 
 - Express API at `artifacts/api-server`, mounted at `/api`.
 - Clerk handles identity and browser-cookie authentication; no local password/session implementation.
 - Development uses Replit-managed PostgreSQL; the published API uses Supabase PostgreSQL through the shared Session pooler, selected by `COMATA_DATABASE_PROVIDER`. Drizzle holds notebook metadata, membership, allowlist, generated-library rows, asset metadata, and opaque base64 Yjs checkpoints plus ordered deltas. Never model element geometry in SQL.
-- Yjs is element/page state truth. Authenticated SSE receives updates/presence; POST merges changes. Postgres row locks serialize saves. Read the checkpoint AND delta tail for complete document state. LISTEN/NOTIFY sends origin/sequence notices; document updates must not emit metadata or duplicate same-instance broadcasts.
+- Yjs is element/page state truth. Liveblocks rooms carry realtime document updates and presence; server-issued access tokens require current Clerk notebook membership and grant only that private room. Supabase/Replit PostgreSQL stores notebook metadata and periodic validated Yjs checkpoints (about every 10 seconds while editing); execution reads the live Yjs document. Seed legacy database documents into Liveblocks with missing CRDT operations only. Keep the Liveblocks secret on the API server; never use a public room or fall back to the retired SSE transport.
 - App Storage holds image bytes; database rows contain notebook-scoped content hashes and object paths. Upload directly to signed URLs, not through the API.
 - CodeMirror handles source editing; math.js/KaTeX/Canvas2D/three.js handle mathematics.
 - `.comata` is a ZIP with `manifest.json`, `doc.yjs`, `notebook.db` (real SQLite structured payload tables), and content-hashed image assets.
@@ -40,13 +40,15 @@ The user approved adapting the services to this environment rather than keeping 
 - Auth keys and storage settings are provisioned by their managed services.
 - `SUPABASE_DATABASE_URL` is a server-only secret. Production selects it only
   when `COMATA_DATABASE_PROVIDER=supabase`; development defaults to Replit's
-  `DATABASE_URL`. Use Supabase Session pooler mode because the API holds a
-  PostgreSQL `LISTEN/NOTIFY` connection.
+  `DATABASE_URL`.
+- `LIVEBLOCKS_SECRET_KEY` is required in the development and production API
+  environments. Realtime collaboration content and presence are hosted by
+  Liveblocks; PostgreSQL retains validated checkpoints and notebook metadata.
 - `GEMINI_API_KEY` is a server-only user-provided secret for AI Create.
 - `ADMIN_EMAILS` is an owner-configured comma-separated deployment secret. Never hardcode personal email addresses or grant the first random registrant admin access. Admins may manage the deny-by-default AI allowlist.
 - `RUNNER_DOMAIN` points to the trusted external Piston host (bare domain, HTTPS URL, or `/api/v2` base URL). `RUNNER_TOKEN` is sent server-side as `X-Runner-Token` on discovery and execution requests; never expose it to the browser. `PISTON_RUNNER_URL` remains a legacy fallback. There is deliberately no unsandboxed local execution fallback.
 - Code runs are synchronous, limited to one in-flight run per account and five per minute. Runner caps: 10 seconds and 512 MB. AI generation is limited to one in-flight request and 20/hour/account.
-- Collaboration supports multiple API instances. Presence, sliding quotas and fenced run/AI leases are shared through PostgreSQL. Presence expires after 30 seconds with 10-second renewal; updates are limited to 1,800 requests/minute/account. Keep provider deadlines shorter than their leases (60 seconds run / 180 seconds AI). `COMATA_DB_TEST=1 pnpm test` runs disposable development-only persistence and two-process coordination fixtures.
+- Collaboration and presence use Liveblocks across autoscaled API instances; do not add process-local collaboration state. Sliding quotas and fenced run/AI leases remain shared through PostgreSQL. Keep provider deadlines shorter than their leases (60 seconds run / 180 seconds AI). `COMATA_DB_TEST=1 pnpm test` runs disposable development-only persistence and two-process coordination fixtures.
 
 ## Development conventions
 

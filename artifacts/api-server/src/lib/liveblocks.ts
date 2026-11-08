@@ -22,9 +22,17 @@ export async function seedNotebookRoom(id: string) {
   await lb.getOrCreateRoom(roomId, { defaultAccesses: [] }, requestOptions());
   const doc = await loadDocFromStore(id);
   try {
-    // Merge the ORIGINAL CRDT identities, not a JSON reconstruction. Repeating
-    // this on reconnect or on another API instance cannot duplicate content.
-    await lb.sendYjsBinaryUpdate(roomId, Y.encodeStateAsUpdate(doc), undefined, requestOptions());
+    // Only send CRDT operations the room is missing. Repeating authorization
+    // after reconnect does not re-upload the whole notebook or duplicate data.
+    const remoteBytes = new Uint8Array(await lb.getYjsDocumentAsBinaryUpdate(roomId, undefined, requestOptions()));
+    const remoteDoc = new Y.Doc();
+    try {
+      Y.applyUpdate(remoteDoc, remoteBytes);
+      const missing = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(remoteDoc));
+      if (missing.byteLength > 2) {
+        await lb.sendYjsBinaryUpdate(roomId, missing, undefined, requestOptions());
+      }
+    } finally { remoteDoc.destroy(); }
   } finally { doc.destroy(); }
   return roomId;
 }

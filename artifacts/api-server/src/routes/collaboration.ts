@@ -16,7 +16,7 @@ router.post("/notebooks/:id/collaboration/auth", requireMember, async (req, res)
     const colors = ["#3a7661", "#ce7452", "#7472b4", "#ba7f22", "#4d87ab"];
     const color = colors[Array.from(who.id).reduce((sum, c) => sum + c.charCodeAt(0), 0) % colors.length];
     const session = liveblocks().prepareSession(who.id, { userInfo: { name: who.name, color } });
-    session.allow(roomId, entry.role === "VIEWER" ? ["room:read", "room:presence:write"] : session.FULL_ACCESS);
+    session.allow(roomId, entry.role === "VIEWER" ? ["*:read", "room:presence:write"] : ["*:write"]);
     const { status, body } = await session.authorize();
     if (status !== 200) {
       req.log.warn({ providerStatus: status }, "Liveblocks authorization failed");

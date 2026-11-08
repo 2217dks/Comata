@@ -43,7 +43,9 @@ function StatusPill({ status, error }: { status: string; error: string | null })
 }
 
 export function NotebookShell({ notebook, demo = false, signedIn, profile, onRename }: Props) {
-  const nb = useNotebookDoc(demo ? 'demo' : notebook.id, { demo, readOnly: notebook.role === 'VIEWER' });
+  const nb = useNotebookDoc(demo ? 'demo' : notebook.id, {
+    demo, readOnly: notebook.role === 'VIEWER', memberKey: demo ? 'demo' : profile?.id ?? null,
+  });
   const [presenting, setPresenting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [title, setTitle] = useState(notebook.title);

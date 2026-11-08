@@ -1046,7 +1046,7 @@ return customFetch<void>(getSendPresenceUrl(id),
 
 export const getSendPresenceMutationKey = () => ['sendPresence'] as const;
 
-export const getSendPresenceMutationOptions = <TError = ErrorType<unknown>,
+export const getSendPresenceMutationOptions = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendPresence>>, TError,SendPresenceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof sendPresence>>, TError,SendPresenceMutationVariables, TContext> => {
 
@@ -1075,10 +1075,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type SendPresenceMutationResult = NonNullable<Awaited<ReturnType<typeof sendPresence>>>
     export type SendPresenceMutationBody = BodyType<PresenceInput>
-    export type SendPresenceMutationError = ErrorType<unknown>
+    export type SendPresenceMutationError = ErrorType<void>
     export type SendPresenceMutationVariables = {id: string;data: BodyType<PresenceInput>}
 
-    export const useSendPresence = <TError = ErrorType<unknown>,
+    export const useSendPresence = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendPresence>>, TError,SendPresenceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof sendPresence>>,

@@ -4,3 +4,4 @@
 - [Collaboration deployment constraint](collaboration-deployment.md) — autoscale must remain supported; a single-server deployment is not an acceptable shortcut.
 - [OpenAPI parameter generation](openapi-parameter-generation.md) — mixing path and query parameters can collide in the generated Zod/type barrel.
 - [Validated Replit config edits](replit-config-validation.md) — reserved `.replit` changes require the validated replace callback, not direct edits.
+- [Liveblocks collaboration boundary](liveblocks-collaboration.md) — active Yjs sync and presence use private Liveblocks rooms; PostgreSQL retains metadata and validated checkpoints.
