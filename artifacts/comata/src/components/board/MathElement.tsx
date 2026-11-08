@@ -95,12 +95,12 @@ function rebuild3DSurface(
 }
 
 /** Compiles each expression; keeps the last good compile when the current text fails. */
-function useCompiled(exprs: Expr[], drafts: Record<string, string>, mode: '2d' | '3d') {
+function useCompiled(exprs: Expr[], mode: '2d' | '3d') {
   const lastGood = useRef<Record<string, Compiled>>({});
   return useMemo(() => {
     const out: Record<string, { compiled: Compiled | null; error: string | null }> = {};
     for (const e of exprs) {
-      const text = drafts[e.id] ?? e.expression;
+      const text = e.expression;
       try {
         const c = compileExpression(text, mode);
         lastGood.current[e.id + mode] = c;
@@ -110,7 +110,7 @@ function useCompiled(exprs: Expr[], drafts: Record<string, string>, mode: '2d' |
       }
     }
     return out;
-  }, [exprs, drafts, mode]);
+  }, [exprs, mode]);
 }
 
 export function Plot2D({ exprs, compiled, scope, interactive, dark }: {
@@ -342,12 +342,11 @@ export const MathElement = memo(function MathElement({ el, interactive }: { el: 
   const mode: '2d' | '3d' = p.mode === '3d' ? '3d' : '2d';
   const exprs: Expr[] = useMemo(() => (Array.isArray(p.expressions) ? p.expressions : []), [p.expressions]);
   const sharedSliders: Record<string, number> = useMemo(() => p.sliders ?? {}, [p.sliders]);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [local, setLocal] = useState<Record<string, number>>({});
   const [sliderActive, setSliderActive] = useState(false);
   const pendingLocal = useRef<Record<string, number>>({});
   const sliderFrame = useRef<number | null>(null);
-  const compiled = useCompiled(exprs, drafts, mode);
+  const compiled = useCompiled(exprs, mode);
   const editable = interactive && board.canEdit;
 
   useEffect(() => () => {
@@ -384,20 +383,17 @@ export const MathElement = memo(function MathElement({ el, interactive }: { el: 
   }, [params, local, sharedSliders]);
 
   const commitExpr = (id: string, text: string) => {
-    setDrafts((d) => ({ ...d, [id]: text }));
-    try {
-      const c = compileExpression(text, mode);
-      const next = exprs.map((e) => (e.id === id ? { ...e, expression: text } : e));
-      const missing = c.params.filter((k) => !(k in sharedSliders));
-      board.patchElement(el.id, {
-        payload: {
-          expressions: next,
-          ...(missing.length ? { sliders: { ...sharedSliders, ...Object.fromEntries(missing.map((k) => [k, 1])) } } : {}),
-        },
-      });
-    } catch {
-      /* keep draft + last good render */
-    }
+    // Store every keystroke in the shared Yjs document, including temporarily
+    // invalid expressions. The renderer continues using its last valid compile.
+    const next = exprs.map((expression) => expression.id === id ? { ...expression, expression: text } : expression);
+    const compiledText = (() => { try { return compileExpression(text, mode); } catch { return null; } })();
+    const missing = compiledText?.params.filter((key) => !(key in sharedSliders)) ?? [];
+    board.patchElement(el.id, {
+      payload: {
+        expressions: next,
+        ...(missing.length ? { sliders: { ...sharedSliders, ...Object.fromEntries(missing.map((key) => [key, 1])) } } : {}),
+      },
+    });
   };
 
   const update = (next: Expr[]) => board.patchElement(el.id, { payload: { expressions: next } });
@@ -427,7 +423,7 @@ export const MathElement = memo(function MathElement({ el, interactive }: { el: 
         <div className="min-h-0 flex-1 space-y-1 overflow-auto px-1.5" onWheel={(e) => interactive && e.stopPropagation()}>
           {exprs.map((e) => {
             const st = compiled[e.id];
-            const text = drafts[e.id] ?? e.expression;
+            const text = e.expression;
             return (
               <div key={e.id} className={cn('group rounded-lg border px-1.5 py-1', st?.error && editable ? 'border-[#ec5a3b]/60' : 'border-transparent hover:border-current/10')}>
                 <div className="flex items-center gap-1.5">

@@ -29,10 +29,66 @@ export function elementMap(e: ComataElement): Y.Map<any> {
   for (const [k, v] of Object.entries(e)) m.set(k, k === "payload" ? payloadMap(v as Record<string, any>) : v);
   return m;
 }
+function mathExpressionMap(expression: Record<string, any>): Y.Map<any> {
+  const map = new Y.Map<any>();
+  for (const [key, value] of Object.entries(expression)) {
+    map.set(key, key === "expression" && typeof value === "string" ? new Y.Text(value) : value);
+  }
+  return map;
+}
+function writeMathExpression(map: Y.Map<any>, expression: Record<string, any>) {
+  for (const [key, value] of Object.entries(expression)) {
+    const current = map.get(key);
+    if (key === "expression" && typeof value === "string") {
+      if (current instanceof Y.Text) updateText(current, value);
+      else if (current !== value) map.set(key, new Y.Text(value));
+    } else if (current !== value) {
+      map.set(key, value);
+    }
+  }
+}
+export function syncMathExpressions(payload: Y.Map<any>, expressions: Record<string, any>[]) {
+  let list = payload.get("expressions");
+  if (!(list instanceof Y.Array)) {
+    const legacy = Array.isArray(list) ? list : [];
+    list = new Y.Array<Y.Map<any>>();
+    if (legacy.length) list.insert(0, legacy.map(mathExpressionMap));
+    payload.set("expressions", list);
+  }
+  const array = list as Y.Array<Y.Map<any>>;
+  const wantedIds = new Set(expressions.map((expression) => expression.id));
+  for (let index = array.length - 1; index >= 0; index--) {
+    const existing = array.get(index);
+    if (!(existing instanceof Y.Map) || !wantedIds.has(existing.get("id"))) array.delete(index, 1);
+  }
+  for (let target = 0; target < expressions.length; target++) {
+    const expression = expressions[target];
+    let existing = array.get(target);
+    if (!(existing instanceof Y.Map) || existing.get("id") !== expression.id) {
+      const found = array.toArray().findIndex((candidate, index) => index > target && candidate instanceof Y.Map && candidate.get("id") === expression.id);
+      if (found >= 0) {
+        array.delete(found, 1);
+        existing = mathExpressionMap(expression);
+        array.insert(target, [existing]);
+      } else {
+        existing = mathExpressionMap(expression);
+        array.insert(target, [existing]);
+      }
+    }
+    if (existing instanceof Y.Map) writeMathExpression(existing, expression);
+  }
+  if (array.length > expressions.length) array.delete(expressions.length, array.length - expressions.length);
+}
 export function payloadMap(payload: Record<string, any>): Y.Map<any> {
   const map = new Y.Map<any>();
   for (const [key, value] of Object.entries(payload)) {
-    map.set(key, (key === "source" || key === "text") && typeof value === "string" ? new Y.Text(value) : value);
+    if (key === "expressions" && Array.isArray(value)) {
+      const expressions = new Y.Array<Y.Map<any>>();
+      if (value.length) expressions.insert(0, value.map(mathExpressionMap));
+      map.set(key, expressions);
+    } else {
+      map.set(key, (key === "source" || key === "text") && typeof value === "string" ? new Y.Text(value) : value);
+    }
   }
   return map;
 }
@@ -283,6 +339,10 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
           e.set("payload", payload);
         }
         for (const [key, value] of Object.entries(v as Record<string, any>)) {
+          if (key === "expressions" && Array.isArray(value)) {
+            syncMathExpressions(payload, value);
+            continue;
+          }
           const current = payload.get(key);
           if ((key === "source" || key === "text") && typeof value === "string") {
             if (current instanceof Y.Text) updateText(current, value);

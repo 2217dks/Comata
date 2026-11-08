@@ -21,6 +21,7 @@ import { INITIAL_DEFAULTS, borderInset, TOOL_KEYS, type Tool, type ToolDefaults 
 import { cn } from '@/lib/utils';
 import { layerPatches } from '@/lib/layer-order';
 import { commitGeometry, type GeometryPatch } from '@/lib/geometry-preview';
+import { cameraForTouchGesture } from '@/lib/touch-navigation';
 
 type NB = ReturnType<typeof useNotebookDoc>;
 
@@ -49,6 +50,7 @@ type Interaction =
   | { type: 'resize'; handle: [number, number]; origins: Map<string, ComataElement>; box: Box; single: boolean }
   | { type: 'rotate'; id: string; center: Pt; orig: number }
   | { type: 'endpoint'; id: string; which: 'start' | 'end'; origin: ComataElement };
+type TouchGesture = { ids: [number, number]; camera: Camera; distance: number; midpoint: Pt };
 
 const THRESHOLD = 5;
 const HANDLES: [number, number][] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
@@ -107,6 +109,9 @@ export function Board(props: BoardProps) {
 
   const ix = useRef<Interaction>({ type: 'idle' });
   const camRef = useRef(cam); camRef.current = cam;
+  const touchPointers = useRef(new Map<number, Pt>());
+  const touchGesture = useRef<TouchGesture | null>(null);
+  const suppressedTouchPointers = useRef(new Set<number>());
 
   // ---------- pages / surface ----------
   const pages = nb.pages;
@@ -738,6 +743,97 @@ export function Board(props: BoardProps) {
     return true;
   }, []);
 
+  const onTouchPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'touch') return;
+    const points = touchPointers.current;
+    points.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touchGesture.current) {
+      suppressedTouchPointers.current.add(e.pointerId);
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (points.size < 2) return;
+    const ids = [...points.keys()].slice(0, 2) as [number, number];
+    const [a, b] = ids.map((id) => points.get(id)!);
+    const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    touchGesture.current = {
+      ids,
+      camera: camRef.current,
+      distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      midpoint,
+    };
+    ids.forEach((id) => suppressedTouchPointers.current.add(id));
+    // A second finger always switches to viewport navigation, even if the first
+    // finger had started drawing, selecting, or interacting with a widget.
+    cancelDraft();
+    setMenu(null);
+    ids.forEach((id) => {
+      try { viewportRef.current?.setPointerCapture(id); } catch { /* pointer may already have ended */ }
+    });
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const onTouchPointerMoveCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'touch' || !touchPointers.current.has(e.pointerId)) return;
+    touchPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const gesture = touchGesture.current;
+    if (!gesture || !gesture.ids.includes(e.pointerId)) {
+      if (suppressedTouchPointers.current.has(e.pointerId)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
+    const a = touchPointers.current.get(gesture.ids[0]);
+    const b = touchPointers.current.get(gesture.ids[1]);
+    if (!a || !b) return;
+    const midpoint = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const distance = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+    const rect = viewportRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setCam(cameraForTouchGesture(
+      gesture.camera,
+      gesture.distance,
+      distance,
+      { x: gesture.midpoint.x - rect.left, y: gesture.midpoint.y - rect.top },
+      { x: midpoint.x - rect.left, y: midpoint.y - rect.top },
+    ));
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const onTouchPointerEndCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'touch' || !touchPointers.current.has(e.pointerId)) return;
+    const wasNavigating = touchGesture.current !== null || suppressedTouchPointers.current.has(e.pointerId);
+    touchPointers.current.delete(e.pointerId);
+    suppressedTouchPointers.current.delete(e.pointerId);
+    if (touchGesture.current?.ids.includes(e.pointerId)) {
+      touchGesture.current = null;
+      touchPointers.current.forEach((_point, id) => suppressedTouchPointers.current.add(id));
+    }
+    if (touchPointers.current.size === 0) suppressedTouchPointers.current.clear();
+    if (wasNavigating) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  const onTouchPointerCancelCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'touch' || !touchPointers.current.has(e.pointerId)) return;
+    if (touchGesture.current || suppressedTouchPointers.current.has(e.pointerId)) {
+      cancelDraft();
+      touchGesture.current = null;
+      touchPointers.current.clear();
+      suppressedTouchPointers.current.clear();
+      e.preventDefault();
+      e.stopPropagation();
+    } else {
+      touchPointers.current.delete(e.pointerId);
+    }
+  };
+
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if ((e.target as Element)?.closest?.('[role="menu"],[role="dialog"]')) return;
@@ -996,6 +1092,10 @@ export function Board(props: BoardProps) {
       ref={viewportRef}
       className="relative h-full w-full touch-none select-none overflow-hidden outline-none"
       style={{ ...gridStyle, cursor }}
+      onPointerDownCapture={onTouchPointerDownCapture}
+      onPointerMoveCapture={onTouchPointerMoveCapture}
+      onPointerUpCapture={onTouchPointerEndCapture}
+      onPointerCancelCapture={onTouchPointerCancelCapture}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
