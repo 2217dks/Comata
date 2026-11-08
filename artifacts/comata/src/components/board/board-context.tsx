@@ -1,10 +1,14 @@
 import { createContext, useContext } from 'react';
-import type { ComataElement } from '@/lib/notebook';
+import type { ComataElement, Peer, PeerSelection } from '@/lib/notebook';
+import type * as Y from 'yjs';
+
+export type CodeFocusRequest = { id: string; target: "editor" | "stdin"; token: number; clientX?: number; clientY?: number };
 
 export type BoardCtx = {
   notebookId: string;
   demo: boolean;
   canEdit: boolean;
+  presenting: boolean;
   /** viewer or present: interactive parts are single-click live */
   canRun: boolean;
   runBlockedReason: string | null;
@@ -12,7 +16,14 @@ export type BoardCtx = {
   profileId: string | null;
   canGenerate: boolean;
   dark: boolean;
+  peers: Peer[];
   patchElement: (id: string, patch: Partial<ComataElement> & { payload?: Record<string, unknown> }) => void;
+  getText: (id: string, field: "text" | "source") => Y.Text | null;
+  editText: (id: string, field: "text" | "source", edit: (text: Y.Text) => void) => void;
+  setSelectionPresence: (selection: PeerSelection | null) => void;
+  exitEntered: () => void;
+  undo: () => void;
+  redo: () => void;
   onRegenerate: (el: ComataElement, changeRequest?: string, repairError?: string) => void;
 };
 

@@ -8,7 +8,8 @@ export interface ComataElement {
   rotation: number; z: number; pageId: string | null; payload: Record<string, any>;
 }
 export interface ComataPage { id: string; background: string }
-export interface Peer { clientId: string; userId: string; name: string; color: string; x?: number; y?: number; pageId?: string | null }
+export type PeerSelection = { elementId: string; anchor: number; head: number; kind: "text" | "code" };
+export interface Peer { clientId: string; userId: string; name: string; color: string; x?: number; y?: number; pageId?: string | null; selection?: PeerSelection | null }
 export type NotebookStatus = "connecting" | "saved" | "saving" | "offline" | "demo" | "error";
 const LOCAL = "comata-local";
 const REMOTE = "comata-remote";
@@ -93,11 +94,16 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
   const [peers, setPeers] = useState<Peer[]>([]);
   const clientId = useMemo(() => crypto.randomUUID(), [id]);
   const presenceTime = useRef(0);
+  const presencePending = useRef<{ x?: number; y?: number; pageId?: string | null; selection?: PeerSelection | null }>({});
+  const presenceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const readonlyRef = useRef(readOnly);
   readonlyRef.current = readOnly;
   const readyRef = useRef(demo);
 
   useEffect(() => {
+    presencePending.current = {};
+    presenceTime.current = 0;
+    clearTimeout(presenceTimer.current);
     let stopped = false;
     let queued: Uint8Array[] = [];
     let inFlight = false;
@@ -224,6 +230,7 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
       }
       stopped = true;
       clearTimeout(retry); clearTimeout(batching); stream?.close();
+      clearTimeout(presenceTimer.current);
       doc.off("update", update);
       undoManager.off("stack-item-added", rerender);
       undoManager.off("stack-item-popped", rerender);
@@ -237,9 +244,25 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
     if (readonlyRef.current || !readyRef.current) return;
     doc.transact(fn, LOCAL);
   }, [doc]);
+  const getText = useCallback((elementId: string, field: "text" | "source"): Y.Text | null => {
+    const element = doc.getMap<Y.Map<any>>("elements").get(elementId);
+    if (!(element instanceof Y.Map)) return null;
+    const payload = element.get("payload");
+    if (!(payload instanceof Y.Map)) return null;
+    const current = payload.get(field);
+    return current instanceof Y.Text ? current : null;
+  }, [doc]);
+  const editText = useCallback((elementId: string, field: "text" | "source", edit: (text: Y.Text) => void) => {
+    if (readonlyRef.current || !readyRef.current) return;
+    const text = getText(elementId, field);
+    if (!text) return;
+    doc.transact(() => edit(text), LOCAL);
+  }, [doc, getText]);
   const addElement = useCallback((element: ComataElement) => {
+    undoManager.stopCapturing();
     transact(() => doc.getMap<Y.Map<any>>("elements").set(element.id, elementMap(element)));
-  }, [doc, transact]);
+    undoManager.stopCapturing();
+  }, [doc, transact, undoManager]);
   const patchElement = useCallback((elementId: string, patch: Partial<ComataElement>) => {
     transact(() => {
       const e = doc.getMap<Y.Map<any>>("elements").get(elementId);
@@ -325,12 +348,36 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
     undoManager.stopCapturing();
   }, [transact, patchElement, undoManager]);
   const setPresence = useCallback((p: { x: number; y: number; pageId: string | null }) => {
-    if (demo || Date.now() - presenceTime.current < 60) return;
-    presenceTime.current = Date.now();
-    void fetch(`${api}/notebooks/${encodeURIComponent(id)}/presence`, {
-      method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientId, ...p }),
-    }).catch(() => {});
+    presencePending.current = { ...presencePending.current, ...p };
+    if (demo) return;
+    const send = () => {
+      presenceTimer.current = undefined;
+      presenceTime.current = Date.now();
+      void fetch(`${api}/notebooks/${encodeURIComponent(id)}/presence`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId, ...presencePending.current }),
+      }).catch(() => {});
+    };
+    const delay = Math.max(0, 60 - (Date.now() - presenceTime.current));
+    if (presenceTimer.current) clearTimeout(presenceTimer.current);
+    if (delay === 0) send();
+    else presenceTimer.current = setTimeout(send, delay);
+  }, [demo, id, clientId]);
+  const setSelectionPresence = useCallback((selection: PeerSelection | null) => {
+    presencePending.current = { ...presencePending.current, selection };
+    if (demo) return;
+    const send = () => {
+      presenceTimer.current = undefined;
+      presenceTime.current = Date.now();
+      void fetch(`${api}/notebooks/${encodeURIComponent(id)}/presence`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId, ...presencePending.current }),
+      }).catch(() => {});
+    };
+    const delay = Math.max(0, 60 - (Date.now() - presenceTime.current));
+    if (presenceTimer.current) clearTimeout(presenceTimer.current);
+    if (delay === 0) send();
+    else presenceTimer.current = setTimeout(send, delay);
   }, [demo, id, clientId]);
   const elements = useMemo(() => projectElements(doc, projectionCache), [doc, version, projectionCache]);
   const pages = useMemo(() => doc.getArray<ComataPage>("pages").toArray(), [doc, version]);
@@ -342,5 +389,6 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
     canUndo: !readOnly && undoManager.undoStack.length > 0,
     canRedo: !readOnly && undoManager.redoStack.length > 0,
     addPage, duplicatePage, deletePage, reorderPages, setPageBackground, moveToPage, setPresence,
+    getText, editText, setSelectionPresence,
   };
 }

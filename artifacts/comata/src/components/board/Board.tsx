@@ -11,7 +11,7 @@ import {
 } from '@/lib/geometry';
 import { errorMessage, errorStatus } from '@/lib/api-errors';
 import { useToast } from '@/hooks/use-toast';
-import { BoardContext, type BoardCtx } from './board-context';
+import { BoardContext, type BoardCtx, type CodeFocusRequest } from './board-context';
 import { ElementView, STICKY_FILL } from './ElementView';
 import { Dock } from './Dock';
 import { PropertiesBar } from './PropertiesBar';
@@ -59,7 +59,8 @@ let clipboard: { els: ComataElement[]; pastes: number } = { els: [], pastes: 0 }
 function isTypingTarget(t: EventTarget | null) {
   const el = t as HTMLElement | null;
   if (!el) return false;
-  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable || !!el.closest?.('.cm-editor');
+  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' ||
+    el.isContentEditable || !!el.closest?.('.cm-editor,[role="separator"]');
 }
 
 export function Board(props: BoardProps) {
@@ -78,6 +79,8 @@ export function Board(props: BoardProps) {
   const [selected, setSelected] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [enteredId, setEnteredId] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<CodeFocusRequest | null>(null);
+  const focusToken = useRef(0);
   const [cam, setCam] = useState<Camera>({ ox: 80, oy: 80, zoom: 1 });
   const [pageId, setPageId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Interaction>({ type: 'idle' });
@@ -249,6 +252,9 @@ export function Board(props: BoardProps) {
 
   // ---------- helpers ----------
   const maxZ = () => visRef.current.reduce((m, e) => Math.max(m, e.z), 0);
+  const requestCodeFocus = (id: string, target: CodeFocusRequest["target"], point?: { clientX: number; clientY: number }) => {
+    setFocusRequest({ id, target, token: ++focusToken.current, ...point });
+  };
   const localPt = (e: { clientX: number; clientY: number }): Pt => {
     const r = viewportRef.current!.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -270,7 +276,10 @@ export function Board(props: BoardProps) {
     setSelected([el.id]);
     setToolState('select');
     if (opts.edit) setEditingId(el.id);
-    if (opts.enter) setEnteredId(el.id);
+    if (opts.enter) {
+      setEnteredId(el.id);
+      if (el.kind === 'code') requestCodeFocus(el.id, 'editor');
+    }
   };
 
   const viewportCenterWorld = () => screenToWorld(camRef.current, vp.w / 2, vp.h / 2);
@@ -669,17 +678,34 @@ export function Board(props: BoardProps) {
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('[data-element-id]') || (e.target as HTMLElement).closest('[data-chrome]')) return;
+    if ((e.target as HTMLElement).closest('[data-chrome]')) return;
     if (presentLocked || !canEdit || effectiveTool !== 'select') return;
     const s = localPt(e);
     const w = screenToWorld(camRef.current, s.x, s.y);
-    const hit = topHit(w);
+    const targetId = (e.target as HTMLElement).closest('[data-element-id]')?.getAttribute('data-element-id');
+    const hit = (targetId && byIdRef.current.get(targetId)) || topHit(w);
     if (hit) {
       if (hit.kind === 'text' || hit.kind === 'sticky') { setSelected([hit.id]); setEditingId(hit.id); }
-      else if (INTERACTIVE_KINDS.has(hit.kind)) { setSelected([hit.id]); setEnteredId(hit.id); }
+      else if (INTERACTIVE_KINDS.has(hit.kind)) {
+        setSelected([hit.id]);
+        setEnteredId(hit.id);
+        if (hit.kind === 'code') {
+          const topLeft = worldToScreen(camRef.current, { x: hit.x, y: hit.y });
+          const screenHeight = Math.abs(hit.h * camRef.current.zoom);
+          const stdinHit = (e.target as HTMLElement).closest(`[data-testid="input-stdin-${hit.id}"]`);
+          const target = stdinHit || s.y > topLeft.y + screenHeight * 0.78 ? 'stdin' : 'editor';
+          requestCodeFocus(hit.id, target, { clientX: e.clientX, clientY: e.clientY });
+        }
+      }
       return;
     }
   };
+
+  const exitEntered = useCallback(() => {
+    setEnteredId(null);
+    setFocusRequest(null);
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  }, []);
 
   const onContextMenu = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest('[data-chrome]')) return;
@@ -731,7 +757,7 @@ export function Board(props: BoardProps) {
         if (cancelDraft()) return;
         if (menu) return setMenu(null);
         if (presenting) return props.onExitPresent();
-        if (enteredId) return setEnteredId(null);
+        if (enteredId) return exitEntered();
         if (selRef.current.length) return setSelected([]);
         return setToolState('select');
       }
@@ -754,7 +780,12 @@ export function Board(props: BoardProps) {
       if (mod && e.key === '0') { e.preventDefault(); fitContent(); return; }
       if (e.key === 'Enter' && !mod && selRef.current.length === 1) {
         const el = byIdRef.current.get(selRef.current[0]);
-        if (el && INTERACTIVE_KINDS.has(el.kind)) { e.preventDefault(); setEnteredId(el.id); return; }
+        if (el && INTERACTIVE_KINDS.has(el.kind)) {
+          e.preventDefault();
+          setEnteredId(el.id);
+          if (el.kind === 'code') requestCodeFocus(el.id, 'editor');
+          return;
+        }
       }
       if (mod) {
         if (k === 'z') { e.preventDefault(); if (e.shiftKey) nb.redo(); else nb.undo(); return; }
@@ -813,13 +844,15 @@ export function Board(props: BoardProps) {
   if (demo || !props.signedIn) runBlockedReason = 'Sign in to run code. The demo runs nothing on a server.';
   else if (role === 'VIEWER' && !props.allowViewerRuns) runBlockedReason = 'The owner has not allowed viewers to run code.';
   const ctx = useMemo<BoardCtx>(() => ({
-    notebookId, demo, canEdit, canRun: !runBlockedReason, runBlockedReason, signedIn: props.signedIn,
+    notebookId, demo, canEdit, presenting, canRun: !runBlockedReason, runBlockedReason, signedIn: props.signedIn,
     profileId: profile?.id ?? null, canGenerate: !!profile?.canGenerate, dark,
+    peers: nb.peers, getText: nb.getText, editText: nb.editText, setSelectionPresence: nb.setSelectionPresence,
+    exitEntered, undo: nb.undo, redo: nb.redo,
     patchElement: nb.patchElement as BoardCtx['patchElement'], onRegenerate,
-  }), [notebookId, demo, canEdit, runBlockedReason, props.signedIn, profile?.id, profile?.canGenerate, dark, nb.patchElement, onRegenerate]);
+  }), [notebookId, demo, canEdit, presenting, runBlockedReason, props.signedIn, profile?.id, profile?.canGenerate, dark, nb.peers, nb.getText, nb.editText, nb.setSelectionPresence, nb.patchElement, nb.undo, nb.redo, onRegenerate, exitEntered]);
 
   // ---------- render ----------
-  const onTextChange = useCallback((id: string, text: string) => nb.patchElement(id, { payload: { text } }), [nb.patchElement]);
+  const onTextChange = useCallback((id: string, edit: (text: import('yjs').Text) => void) => nb.editText(id, 'text', edit), [nb.editText]);
   const onHeightChange = useCallback((id: string, h: number) => {
     // Auto-growing text must not turn a local resize preview into saved writes.
     if (ix.current.type !== 'idle' && ix.current.type !== 'press') return;
@@ -967,7 +1000,7 @@ export function Board(props: BoardProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={() => { cancelDraft(); }}
-      onDoubleClick={onDoubleClick}
+      onDoubleClickCapture={onDoubleClick}
       onContextMenuCapture={onContextMenu}
       onDragOver={(e) => { if (canEdit && !presenting) e.preventDefault(); }}
       onDrop={(e) => {
@@ -988,9 +1021,15 @@ export function Board(props: BoardProps) {
             el={el}
             rank={i + 1}
             interactive={isInteractive(el)}
-            editing={editingId === el.id}
+            editing={editingId === el.id && canEdit && !presenting}
             defaultInk={defaultInk}
             onTextChange={onTextChange}
+            text={el.kind === 'text' || el.kind === 'sticky' ? nb.getText(el.id, 'text') : null}
+            peers={nb.peers}
+            onSelectionChange={nb.setSelectionPresence}
+            focusRequest={focusRequest?.id === el.id ? focusRequest : null}
+            onUndo={nb.undo}
+            onRedo={nb.redo}
             onHeightChange={canEdit ? onHeightChange : undefined}
             onEditEnd={onEditEnd}
           />

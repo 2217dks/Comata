@@ -1,10 +1,13 @@
 import { borderInset } from './tools';
-import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef } from 'react';
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Code2, FunctionSquare, Sparkles, ImageOff } from 'lucide-react';
-import type { ComataElement } from '@/lib/notebook';
+import * as Y from 'yjs';
+import type { ComataElement, Peer, PeerSelection } from '@/lib/notebook';
 import { bboxOf, canRotate, inkPath, isLine, pointsBounds } from '@/lib/geometry';
 import { RichText } from '@/components/rich-text';
 import { CustomElement } from './CustomElement';
+import { anchorTextInput, applyAnchoredTextInput, applyTextDelta, clampTextOffset, type AnchoredTextInput, type TextDelta } from '@/lib/y-text-sync';
+import type { CodeFocusRequest } from './board-context';
 
 const CodeElement = lazy(() => import('./CodeElement').then(m => ({ default: m.CodeElement })));
 const MathElement = lazy(() => import('./MathElement').then(m => ({ default: m.MathElement })));
@@ -19,16 +22,131 @@ type Props = {
   thumb?: boolean;
   hidden?: boolean;
   defaultInk: string;
-  onTextChange?: (id: string, text: string) => void;
+  onTextChange?: (id: string, edit: (text: Y.Text) => void) => void;
   onEditEnd?: (id: string) => void;
   onHeightChange?: (id: string, height: number) => void;
+  text?: Y.Text | null;
+  peers?: Peer[];
+  onSelectionChange?: (selection: PeerSelection | null) => void;
+  focusRequest?: CodeFocusRequest | null;
+  onUndo?: () => void;
+  onRedo?: () => void;
 };
 
-function TextBody({ el, editing, defaultInk, onTextChange, onEditEnd, onHeightChange }: Props) {
+function RemoteTextOverlay({ hostRef, text, peers, style, padding }: {
+  hostRef: React.RefObject<HTMLDivElement | null>;
+  text: string;
+  peers: Peer[];
+  style: React.CSSProperties;
+  padding: number;
+}) {
+  const mirrorRef = useRef<HTMLDivElement>(null);
+  const textNodeRef = useRef<HTMLSpanElement>(null);
+  const [markers, setMarkers] = useState<Array<{ key: string; color: string; name: string; left: number; top: number; height: number; rects: Array<{ left: number; top: number; width: number; height: number }> }>>([]);
+
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    const mirror = mirrorRef.current;
+    const textNode = textNodeRef.current?.firstChild;
+    if (!host || !mirror || !(textNode instanceof Text)) { setMarkers([]); return; }
+    const hostRect = host.getBoundingClientRect();
+    const scaleX = hostRect.width / host.offsetWidth || 1;
+    const scaleY = hostRect.height / host.offsetHeight || 1;
+    const next = peers.flatMap((peer) => {
+      const selection = peer.selection;
+      if (!selection || selection.kind !== 'text') return [];
+      const anchor = clampTextOffset(selection.anchor, text.length);
+      const head = clampTextOffset(selection.head, text.length);
+      const from = Math.min(anchor, head);
+      const to = Math.max(anchor, head);
+      const range = document.createRange();
+      range.setStart(textNode, from);
+      range.setEnd(textNode, to);
+      const rects = from === to ? [] : Array.from(range.getClientRects()).map((rect) => ({
+        left: (rect.left - hostRect.left) / scaleX, top: (rect.top - hostRect.top) / scaleY,
+        width: rect.width / scaleX, height: rect.height / scaleY,
+      }));
+      const caret = document.createRange();
+      caret.setStart(textNode, head);
+      caret.collapse(true);
+      const rect = caret.getBoundingClientRect();
+      const fallback = rects.at(-1);
+      const left = rect.left ? (rect.left - hostRect.left) / scaleX : fallback ? fallback.left + fallback.width : 0;
+      const top = rect.top ? (rect.top - hostRect.top) / scaleY : fallback?.top ?? padding;
+      return [{ key: peer.clientId, color: peer.color, name: peer.name, left, top, height: Math.max(14, rect.height / scaleY || fallback?.height || Number(style.fontSize) || 16), rects }];
+    });
+    setMarkers(next);
+  }, [hostRef, peers, text, style, padding]);
+
+  return (
+    <>
+      <div
+        ref={mirrorRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 overflow-hidden opacity-0"
+        style={{
+          ...style, boxSizing: 'border-box', height: '100%', width: '100%', padding,
+          whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', wordBreak: 'normal',
+        }}
+      >
+        <span ref={textNodeRef}>{text || '\u200b'}</span>
+      </div>
+      <div className="pointer-events-none absolute inset-0 z-[2] overflow-hidden" aria-hidden="true">
+        {markers.map((marker) => (
+          <span key={`${marker.key}-selection`}>
+            {marker.rects.map((rect, index) => <i key={index} className="absolute" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height, background: marker.color, opacity: 0.22 }} />)}
+            <i className="absolute w-[2px]" style={{ left: marker.left, top: marker.top, height: marker.height, background: marker.color }}>
+              <b className="absolute left-[2px] top-0 whitespace-nowrap rounded px-1 py-0.5 text-[9px] font-medium leading-none text-white" style={{ background: marker.color }}>{marker.name}</b>
+            </i>
+          </span>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function TextBody({ el, editing, defaultInk, onTextChange, onEditEnd, onHeightChange, text: ytext, peers = [], onSelectionChange, onUndo, onRedo }: Props) {
   const p = el.payload ?? {};
   const sticky = el.kind === 'sticky';
   const ref = useRef<HTMLTextAreaElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const mirrorValue = useRef(ytext?.toString() ?? p.text ?? '');
+  const localWrite = useRef(false);
+  const composing = useRef(false);
+  const beforeInput = useRef<AnchoredTextInput | null>(null);
+  const compositionInput = useRef<AnchoredTextInput | null>(null);
+  const currentText = ytext?.toString() ?? p.text ?? '';
+  const remoteText = peers.filter((peer) => peer.selection?.elementId === el.id);
+  if (!editing) mirrorValue.current = currentText;
+  const publishSelection = (node: HTMLTextAreaElement) => {
+    const backward = node.selectionDirection === 'backward';
+    onSelectionChange?.({
+      elementId: el.id, kind: 'text',
+      anchor: backward ? node.selectionEnd : node.selectionStart,
+      head: backward ? node.selectionStart : node.selectionEnd,
+    });
+  };
+  const captureAnchors = (node: HTMLTextAreaElement): AnchoredTextInput | null => {
+    if (!ytext?.doc) return null;
+    return anchorTextInput(ytext, node.value, node.selectionDirection === 'backward' ? node.selectionStart : node.selectionEnd);
+  };
+  const applyInput = (node: HTMLTextAreaElement, before: AnchoredTextInput, after: string) => {
+    if (!ytext || !onTextChange) return;
+    let caret = node.selectionEnd;
+    mirrorValue.current = after;
+    localWrite.current = true;
+    onTextChange(el.id, (target) => {
+      caret = applyAnchoredTextInput(target, before, after);
+    });
+    localWrite.current = false;
+    if (composing.current) return;
+    if (node.value !== ytext.toString()) node.value = ytext.toString();
+    mirrorValue.current = node.value;
+    try { node.setSelectionRange(caret, caret); } catch { /* noop */ }
+    publishSelection(node);
+  };
+
   useLayoutEffect(() => {
     const node = editing ? ref.current : textRef.current;
     if (!node) return;
@@ -43,8 +161,29 @@ function TextBody({ el, editing, defaultInk, onTextChange, onEditEnd, onHeightCh
       ref.current.focus();
       const n = ref.current.value.length;
       ref.current.setSelectionRange(n, n);
+      publishSelection(ref.current);
     }
   }, [editing]);
+  useEffect(() => {
+    const node = ref.current;
+    if (!editing || !node || !ytext) return;
+    mirrorValue.current = ytext.toString();
+    if (node.value !== mirrorValue.current) node.value = mirrorValue.current;
+    const observe = (event: Y.YTextEvent) => {
+      if (localWrite.current) { mirrorValue.current = ytext.toString(); return; }
+      if (composing.current) return;
+      const start = node.selectionStart;
+      const end = node.selectionEnd;
+      const direction = node.selectionDirection;
+      const applied = applyTextDelta(node.value, event.changes.delta as TextDelta);
+      node.value = applied.value;
+      mirrorValue.current = applied.value;
+      try { node.setSelectionRange(applied.selection(start), applied.selection(end), direction); } catch { /* noop */ }
+      publishSelection(node);
+    };
+    ytext.observe(observe);
+    return () => ytext.unobserve(observe);
+  }, [editing, ytext, el.id]);
   const color = p.color ?? (sticky ? '#2b2414' : defaultInk);
   const style: React.CSSProperties = {
     color,
@@ -70,24 +209,71 @@ function TextBody({ el, editing, defaultInk, onTextChange, onEditEnd, onHeightCh
       }}
     >
       {editing ? (
-        <textarea
-          ref={ref}
-          value={p.text ?? ''}
-          placeholder={sticky ? 'New note' : 'Text'}
-          onChange={(e) => onTextChange?.(el.id, e.target.value)}
-          onBlur={() => onEditEnd?.(el.id)}
-          onKeyDown={(e) => {
-            e.stopPropagation();
-            if (e.key === 'Escape') (e.target as HTMLTextAreaElement).blur();
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="w-full shrink-0 resize-none overflow-hidden border-0 bg-transparent p-0 outline-none placeholder:opacity-40"
-          style={{ ...style, pointerEvents: 'auto', caretColor: '#ec5a3b' }}
-          data-testid={`input-text-${el.id}`}
-        />
+        <div ref={hostRef} className="relative w-full shrink-0">
+          <textarea
+            ref={ref}
+            defaultValue={mirrorValue.current}
+            placeholder={sticky ? 'New note' : 'Text'}
+            onBeforeInput={(e) => {
+              const node = e.currentTarget;
+              beforeInput.current = captureAnchors(node);
+            }}
+            onChange={(e) => {
+              const node = e.currentTarget;
+              if (composing.current) return;
+              const previous = beforeInput.current ?? (ytext?.doc ? anchorTextInput(
+                ytext, mirrorValue.current,
+                node.selectionDirection === 'backward' ? node.selectionStart : node.selectionEnd,
+              ) : null);
+              if (previous) applyInput(node, previous, node.value);
+              else mirrorValue.current = node.value;
+              beforeInput.current = null;
+            }}
+            onCompositionStart={(e) => {
+              composing.current = true;
+              compositionInput.current = captureAnchors(e.currentTarget);
+            }}
+            onCompositionEnd={(e) => {
+              composing.current = false;
+              const node = e.currentTarget;
+              const base = compositionInput.current;
+              compositionInput.current = null;
+              beforeInput.current = null;
+              if (base) applyInput(node, base, node.value);
+            }}
+            onSelect={(e) => publishSelection(e.currentTarget)}
+            onKeyUp={(e) => publishSelection(e.currentTarget)}
+            onMouseUp={(e) => publishSelection(e.currentTarget)}
+            onFocus={(e) => publishSelection(e.currentTarget)}
+            onBlur={() => { onSelectionChange?.(null); onEditEnd?.(el.id); }}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+                e.preventDefault();
+                if (e.shiftKey) onRedo?.();
+                else onUndo?.();
+                return;
+              }
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'y') {
+                e.preventDefault();
+                onRedo?.();
+                return;
+              }
+              if (e.key === 'Escape') (e.target as HTMLTextAreaElement).blur();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="relative z-[1] w-full shrink-0 resize-none overflow-hidden border-0 bg-transparent p-0 outline-none placeholder:opacity-40"
+            style={{ ...style, pointerEvents: 'auto', caretColor: '#ec5a3b' }}
+            data-testid={`input-text-${el.id}`}
+          />
+          <RemoteTextOverlay hostRef={hostRef} text={currentText} peers={remoteText} style={style} padding={0} />
+        </div>
       ) : (
-        <div ref={textRef} className="w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={style}>
-          {p.text ? <RichText text={p.text} /> : <span style={{ opacity: 0.35 }}>{sticky ? 'New note' : 'Text'}</span>}
+        <div ref={hostRef} className="relative w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere]" style={style}>
+          <div ref={textRef} className="min-h-full w-full">
+            {p.text ? <RichText text={p.text} /> : <span style={{ opacity: 0.35 }}>{sticky ? 'New note' : 'Text'}</span>}
+          </div>
+          <RemoteTextOverlay hostRef={hostRef} text={currentText} peers={remoteText} style={style} padding={0} />
         </div>
       )}
     </div>
@@ -197,7 +383,7 @@ export const ElementView = memo(function ElementView(props: Props) {
       body = <ImageBody el={el} />;
       break;
     case 'code':
-      body = thumb ? <Placeholder el={el} /> : <CodeElement el={el} interactive={interactive} />;
+      body = thumb ? <Placeholder el={el} /> : <CodeElement el={el} interactive={interactive} focusRequest={props.focusRequest} />;
       break;
     case 'math':
       body = thumb ? <Placeholder el={el} /> : <MathElement el={el} interactive={interactive} />;

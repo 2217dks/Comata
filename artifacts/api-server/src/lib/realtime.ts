@@ -4,7 +4,7 @@ import { logger } from "./logger";
 import { instanceId, type NotebookNotice } from "./realtime-protocol";
 import { updateForNotice } from "./notebook-store";
 
-interface Peer { clientId: string; userId: string; name: string; color: string; x?: number; y?: number; pageId?: string | null }
+interface Peer { clientId: string; userId: string; name: string; color: string; x?: number; y?: number; pageId?: string | null; selection?: { elementId: string; anchor: number; head: number; kind: "text" | "code" } | null }
 interface Subscriber { res: Response; peer: Peer }
 const rooms = new Map<string, Set<Subscriber>>();
 export function sendEvent(res: Response, event: string, data: unknown) {

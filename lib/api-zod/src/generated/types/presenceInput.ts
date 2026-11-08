@@ -5,6 +5,7 @@
  * Comata notebook API
  * OpenAPI spec version: 1.0.0
  */
+import type { PresenceInputSelection } from './presenceInputSelection';
 
 export interface PresenceInput {
   /** @maxLength 100 */
@@ -13,4 +14,6 @@ export interface PresenceInput {
   y?: number;
   /** @nullable */
   pageId?: string | null;
+  /** @nullable */
+  selection?: PresenceInputSelection;
 }

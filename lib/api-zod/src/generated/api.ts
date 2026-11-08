@@ -154,13 +154,25 @@ export const SendPresenceParams = zod.object({
 
 export const sendPresenceBodyClientIdMax = 100;
 
+export const sendPresenceBodySelectionElementIdMax = 100;
+
+export const sendPresenceBodySelectionAnchorMin = 0;
+
+export const sendPresenceBodySelectionHeadMin = 0;
+
 
 
 export const SendPresenceBody = zod.object({
   "clientId": zod.string().max(sendPresenceBodyClientIdMax),
   "x": zod.number().optional(),
   "y": zod.number().optional(),
-  "pageId": zod.string().nullish()
+  "pageId": zod.string().nullish(),
+  "selection": zod.object({
+  "elementId": zod.string().max(sendPresenceBodySelectionElementIdMax),
+  "anchor": zod.number().int().min(sendPresenceBodySelectionAnchorMin),
+  "head": zod.number().int().min(sendPresenceBodySelectionHeadMin),
+  "kind": zod.enum(['text', 'code'])
+}).nullish()
 })
 
 export const SendPresenceResponse = zod.void()

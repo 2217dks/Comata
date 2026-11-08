@@ -297,6 +297,14 @@ components:
         x: { type: number }
         y: { type: number }
         pageId: { type: [string, "null"] }
+        selection:
+          type: [object, "null"]
+          required: [elementId, anchor, head, kind]
+          properties:
+            elementId: { type: string, maxLength: 100 }
+            anchor: { type: integer, minimum: 0 }
+            head: { type: integer, minimum: 0 }
+            kind: { type: string, enum: [text, code] }
     ShareInput:
       type: object
       required: [token]

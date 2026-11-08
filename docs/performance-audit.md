@@ -55,6 +55,29 @@ Production bundle measurement:
 PORT=5000 BASE_PATH=/ pnpm --filter @workspace/comata run build
 ```
 
+## Collaborative editor manual checks
+
+There is no DOM/component test setup in this workspace. Use this checklist for
+the remaining full acceptance matrix; `docs/overhaul-verification.md` records
+the focused signed-in text/code, focus, undo, and keyboard-split checks already
+completed, plus the local composition-emulation check and its limitations:
+
+1. Open the same notebook in two authenticated clients. Type into the same text
+   and code elements at once; confirm both inserts survive and each local caret
+   stays in place. Repeat with an IME composition and confirm remote edits do
+   not interrupt the composition.
+2. Confirm remote text and code selections show a caret and selected range.
+3. Double-click a code element and type without another click. Repeat by
+   selecting the element and pressing Enter, and by creating code from the dock.
+   Double-click stdin and confirm the Input tab and textarea receive focus.
+4. Confirm one click only selects, Escape exits and blurs, and viewer/present
+   mode cannot edit code, text, or stdin.
+5. Drag the code/output divider and use Arrow Up/Down, Shift+Arrow, Home/End,
+   and double-click reset. Repeat at board zoom 50%, 100%, and 200%, and code
+   `uiScale` values 0.6 and 1.6.
+6. Confirm the split survives re-entry/reload in the same browser, differs
+   between two browser profiles, and produces no notebook `/updates` requests.
+
 ## Remaining limits
 
 - The code and math chunks are still substantial (287 KB and 331 KB gzip);

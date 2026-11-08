@@ -133,7 +133,12 @@ router.post("/notebooks/:id/presence", async (req, res): Promise<void> => {
   presenceLimits.set(key, Date.now());
   if (presenceLimits.size > 5000) for (const [k, t] of presenceLimits) if (t < Date.now() - 60_000) presenceLimits.delete(k);
   await membership(id, uid);
-  updatePresence(id, uid, input.clientId, { x: input.x, y: input.y, pageId: input.pageId });
+  const presence: { x?: number; y?: number; pageId?: string | null; selection?: { elementId: string; anchor: number; head: number; kind: "text" | "code" } | null } = {};
+  if (input.x !== undefined) presence.x = input.x;
+  if (input.y !== undefined) presence.y = input.y;
+  if (input.pageId !== undefined) presence.pageId = input.pageId;
+  if (input.selection !== undefined) presence.selection = input.selection;
+  updatePresence(id, uid, input.clientId, presence);
   res.sendStatus(204);
 });
 router.post("/join", async (req, res): Promise<void> => {

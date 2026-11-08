@@ -23,6 +23,8 @@ export * from './notebookShareRole';
 export * from './notebookUpdate';
 export * from './notebookUpdateShareRole';
 export * from './presenceInput';
+export * from './presenceInputSelection';
+export * from './presenceInputSelectionKind';
 export * from './profile';
 export * from './runInput';
 export * from './runnerStatus';

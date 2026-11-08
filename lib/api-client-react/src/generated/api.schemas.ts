@@ -124,6 +124,27 @@ export interface SyncResult {
   savedAt: string;
 }
 
+export type PresenceInputSelectionKind = typeof PresenceInputSelectionKind[keyof typeof PresenceInputSelectionKind];
+
+
+export const PresenceInputSelectionKind = {
+  text: 'text',
+  code: 'code',
+} as const;
+
+/**
+ * @nullable
+ */
+export type PresenceInputSelection = {
+  /** @maxLength 100 */
+  elementId: string;
+  /** @minimum 0 */
+  anchor: number;
+  /** @minimum 0 */
+  head: number;
+  kind: PresenceInputSelectionKind;
+} | null;
+
 export interface PresenceInput {
   /** @maxLength 100 */
   clientId: string;
@@ -131,6 +152,8 @@ export interface PresenceInput {
   y?: number;
   /** @nullable */
   pageId?: string | null;
+  /** @nullable */
+  selection?: PresenceInputSelection;
 }
 
 export interface ShareInput {
