@@ -6,6 +6,33 @@ info:
 servers:
   - url: /api
 paths:
+  /notebooks/{id}/collaboration/auth:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: authorizeCollaboration
+      description: Checks Clerk membership, migrates the stored Yjs state idempotently, and authorizes exactly one private Liveblocks room.
+      responses:
+        "200":
+          description: Short-lived Liveblocks room access token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CollaborationToken" }
+        "401": { description: Sign-in required }
+        "403": { description: Access denied }
+        "404": { description: Notebook not found }
+        "503": { description: Collaboration service unavailable }
+  /notebooks/{id}/collaboration/checkpoint:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: checkpointCollaboration
+      description: Fetches the authoritative Liveblocks Yjs state and merges a validated checkpoint into the application database. Editors only.
+      responses:
+        "204": { description: Checkpoint saved }
+        "403": { description: Read-only notebook }
+        "404": { description: Notebook not found }
+        "503": { description: Collaboration service unavailable }
   /healthz:
     get:
       operationId: healthCheck
@@ -261,6 +288,11 @@ paths:
               schema: { type: string, format: binary }
 components:
   schemas:
+    CollaborationToken:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string }
     HealthStatus:
       type: object
       required: [status]

@@ -27,6 +27,7 @@ import type {
 import type {
   AccessEntry,
   AccessInput,
+  CollaborationToken,
   DocUpdate,
   GeneratedElement,
   GenerationInput,
@@ -71,6 +72,148 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getAuthorizeCollaborationUrl = (id: string,) => {
+
+
+
+
+  return `/api/notebooks/${id}/collaboration/auth`
+}
+
+/**
+ * Checks Clerk membership, migrates the stored Yjs state idempotently, and authorizes exactly one private Liveblocks room.
+ */
+export const authorizeCollaboration = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<CollaborationToken> => {
+
+  return customFetch<CollaborationToken>(getAuthorizeCollaborationUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getAuthorizeCollaborationMutationKey = () => ['authorizeCollaboration'] as const;
+
+export const getAuthorizeCollaborationMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authorizeCollaboration>>, TError,AuthorizeCollaborationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof authorizeCollaboration>>, TError,AuthorizeCollaborationMutationVariables, TContext> => {
+
+const mutationKey = getAuthorizeCollaborationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof authorizeCollaboration>>, AuthorizeCollaborationMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  authorizeCollaboration(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AuthorizeCollaborationMutationResult = NonNullable<Awaited<ReturnType<typeof authorizeCollaboration>>>
+
+    export type AuthorizeCollaborationMutationError = ErrorType<void>
+    export type AuthorizeCollaborationMutationVariables = {id: string}
+
+    export const useAuthorizeCollaboration = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof authorizeCollaboration>>, TError,AuthorizeCollaborationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof authorizeCollaboration>>,
+        TError,
+        AuthorizeCollaborationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAuthorizeCollaborationMutationOptions(options), queryClient);
+    }
+
+export const getCheckpointCollaborationUrl = (id: string,) => {
+
+
+
+
+  return `/api/notebooks/${id}/collaboration/checkpoint`
+}
+
+/**
+ * Fetches the authoritative Liveblocks Yjs state and merges a validated checkpoint into the application database. Editors only.
+ */
+export const checkpointCollaboration = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getCheckpointCollaborationUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCheckpointCollaborationMutationKey = () => ['checkpointCollaboration'] as const;
+
+export const getCheckpointCollaborationMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkpointCollaboration>>, TError,CheckpointCollaborationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof checkpointCollaboration>>, TError,CheckpointCollaborationMutationVariables, TContext> => {
+
+const mutationKey = getCheckpointCollaborationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof checkpointCollaboration>>, CheckpointCollaborationMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  checkpointCollaboration(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CheckpointCollaborationMutationResult = NonNullable<Awaited<ReturnType<typeof checkpointCollaboration>>>
+
+    export type CheckpointCollaborationMutationError = ErrorType<void>
+    export type CheckpointCollaborationMutationVariables = {id: string}
+
+    export const useCheckpointCollaboration = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkpointCollaboration>>, TError,CheckpointCollaborationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof checkpointCollaboration>>,
+        TError,
+        CheckpointCollaborationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCheckpointCollaborationMutationOptions(options), queryClient);
+    }
 
 export const getHealthCheckUrl = () => {
 

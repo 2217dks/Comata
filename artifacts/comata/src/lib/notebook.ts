@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import * as Y from "yjs";
+import { createNotebookConnection } from "./collaboration";
 
 export type ElementKind = "shape" | "text" | "sticky" | "ink" | "code" | "math" | "image" | "custom";
 export interface ComataElement {
@@ -83,7 +84,9 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
   const demo = options.demo === true;
   const readOnly = options.readOnly === true;
   const queryClient = useQueryClient();
-  const doc = useMemo(() => new Y.Doc(), [id, demo]);
+  const clientId = useMemo(() => crypto.randomUUID(), [id]);
+  const connection = useMemo(() => demo ? null : createNotebookConnection(id, clientId), [id, demo, clientId]);
+  const doc = useMemo(() => connection?.doc ?? new Y.Doc(), [connection]);
   const projectionCache = useMemo(() => new WeakMap<Y.Map<any>, ComataElement>(), [doc]);
   const undoManager = useMemo(() => new Y.UndoManager([doc.getMap("elements"), doc.getArray("pages")], {
     trackedOrigins: new Set([LOCAL]), captureTimeout: 500,
@@ -92,65 +95,52 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
   const [status, setStatus] = useState<NotebookStatus>(demo ? "demo" : "connecting");
   const [error, setError] = useState<string | null>(null);
   const [peers, setPeers] = useState<Peer[]>([]);
-  const clientId = useMemo(() => crypto.randomUUID(), [id]);
-  const presenceTime = useRef(0);
-  const presencePending = useRef<{ x?: number; y?: number; pageId?: string | null; selection?: PeerSelection | null }>({});
-  const presenceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const readonlyRef = useRef(readOnly);
   readonlyRef.current = readOnly;
   const readyRef = useRef(demo);
 
   useEffect(() => {
-    presencePending.current = {};
-    presenceTime.current = 0;
-    clearTimeout(presenceTimer.current);
     let stopped = false;
-    let queued: Uint8Array[] = [];
-    let inFlight = false;
+    let dirty = false;
+    let checkpointing = false;
+    let backupError: string | null = null;
     let terminalFailure = false;
-    let retryDelay = 1000;
-    let rollingReconnect = false;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let batching: ReturnType<typeof setTimeout> | undefined;
-    let stream: EventSource | undefined;
     setError(null); setPeers([]); setStatus(demo ? "demo" : "connecting");
     readyRef.current = demo;
-
-    const flush = async () => {
-      if (stopped || terminalFailure || retry || inFlight || !queued.length || !readyRef.current || readonlyRef.current) return;
-      const updates = queued;
-      queued = [];
-      inFlight = true;
-      setStatus("saving");
+    const refreshStatus = () => {
+      if (stopped || !connection || terminalFailure) return;
+      const state = connection.room.getStatus();
+      if (state === "connected") {
+        const sync = connection.provider.getStatus();
+        if (sync !== "loading") readyRef.current = true;
+        setStatus(sync === "loading" ? "connecting" : sync === "synchronized" ? "saved" : "saving");
+        setError(backupError);
+      } else {
+        setStatus(readyRef.current ? "offline" : "connecting");
+      }
+    };
+    // Liveblocks is the durable realtime store. Database checkpoints are
+    // independent of the typing/cursor path and cannot interrupt the socket.
+    const checkpoint = async (keepalive = false) => {
+      if (!connection || !dirty || checkpointing || readonlyRef.current || terminalFailure) return;
+      if (connection.room.getStatus() !== "connected" || connection.provider.getStatus() !== "synchronized") return;
+      dirty = false;
+      checkpointing = true;
       try {
-        const response = await fetch(`${api}/notebooks/${encodeURIComponent(id)}/updates`, {
-          method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ update: encodeUpdate(Y.mergeUpdates(updates)), clientId }),
+        const response = await fetch(`${api}/notebooks/${encodeURIComponent(id)}/collaboration/checkpoint`, {
+          method: "POST", credentials: "include", keepalive,
         });
         if (!response.ok) {
           const body = await response.json().catch(() => ({}));
-          const retryAfter = Number(response.headers.get("Retry-After") || body.retryAfter || 0);
-          throw Object.assign(new Error(body.error || "Unable to save notebook"), {
-            terminal: [400, 401, 403, 404, 413].includes(response.status),
-            retryAfterMs: Number.isFinite(retryAfter) ? Math.max(0, Math.min(3600, retryAfter)) * 1000 : 0,
-          });
+          throw new Error(body.error || "Database checkpoint delayed. Your synced changes remain stored in Liveblocks.");
         }
-        retryDelay = 1000;
-        if (!stopped) { setStatus("saved"); setError(null); }
+        backupError = null;
       } catch (err: any) {
-        queued.unshift(...updates);
-        if (!stopped) {
-          setStatus(err.terminal ? "error" : "offline");
-          setError(err.message || "Connection lost. Changes are waiting to save.");
-          terminalFailure = Boolean(err.terminal);
-          if (!terminalFailure) {
-            retry = setTimeout(() => { retry = undefined; void flush(); }, Math.max(retryDelay, err.retryAfterMs || 0));
-            retryDelay = Math.min(30_000, retryDelay * 2);
-          }
-        }
+        dirty = true;
+        backupError = err.message || "Database checkpoint delayed. Your synced changes remain stored in Liveblocks.";
       } finally {
-        inFlight = false;
-        if (!stopped && !terminalFailure && queued.length && !retry) batching = setTimeout(flush, 40);
+        checkpointing = false;
+        refreshStatus();
       }
     };
     const update = (bytes: Uint8Array, origin: any, _doc: Y.Doc, transaction: Y.Transaction) => {
@@ -158,16 +148,13 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
       // their element while unchanged elements retain identity for React.memo.
       transaction.changedParentTypes.forEach((_events, type) => projectionCache.delete(type as Y.Map<any>));
       rerender();
-      if (origin === REMOTE) return;
       if (demo) {
+        if (origin === REMOTE) return;
         try { localStorage.setItem("comata-demo-v1", encodeUpdate(Y.encodeStateAsUpdate(doc))); }
         catch { setError("Demo storage is full. Export your notebook to keep a copy."); }
         return;
       }
-      if (readonlyRef.current) return;
-      queued.push(bytes);
-      clearTimeout(batching);
-      batching = setTimeout(flush, 40);
+      dirty = true;
     };
     doc.on("update", update);
     undoManager.on("stack-item-added", rerender);
@@ -181,76 +168,76 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
         else seedDemo(doc);
       } catch { seedDemo(doc); }
       rerender();
-    } else {
-      stream = new EventSource(`${api}/notebooks/${encodeURIComponent(id)}/events?clientId=${clientId}`, { withCredentials: true });
-      const apply = (event: MessageEvent) => {
-        try {
-          const data = JSON.parse(event.data);
-          Y.applyUpdate(doc, decodeUpdate(data.update), REMOTE);
-          readyRef.current = true;
-          rollingReconnect = false;
-          if (!terminalFailure && !retry) {
-            setStatus(queued.length ? "saving" : "saved");
-            setError(null);
-          }
-          void flush();
-        } catch { setError("The notebook update could not be read."); setStatus("error"); }
-      };
-      stream.addEventListener("snapshot", apply as EventListener);
-      stream.addEventListener("update", apply as EventListener);
-      stream.addEventListener("presence", ((event: MessageEvent) => {
-        const all: Peer[] = JSON.parse(event.data);
-        setPeers(all.filter(p => p.clientId !== clientId));
-      }) as EventListener);
-      stream.addEventListener("peer", ((event: MessageEvent) => {
-        const delta: { userId: string; clientId: string; peer: Peer | null } = JSON.parse(event.data);
-        if (delta.clientId === clientId) return;
-        setPeers(current => {
-          const rest = current.filter(p => p.userId !== delta.userId || p.clientId !== delta.clientId);
-          return delta.peer ? [...rest, delta.peer] : rest;
-        });
-      }) as EventListener);
-      stream.addEventListener("metadata", (() => {
-        void queryClient.invalidateQueries({ queryKey: [`/api/notebooks/${id}`] });
-        void queryClient.invalidateQueries({ queryKey: ["/api/notebooks"] });
-      }) as EventListener);
-      stream.addEventListener("removed", (() => {
-        terminalFailure = true; readyRef.current = false;
-        stream?.close(); setPeers([]); setStatus("error"); setError("This notebook was deleted or your access was removed.");
-      }) as EventListener);
-      stream.addEventListener("reconnect", (() => { rollingReconnect = true; }) as EventListener);
-      stream.onerror = () => {
-        if (!stopped && !terminalFailure && !rollingReconnect) { setStatus("offline"); setError("Connection interrupted. Reconnecting automatically…"); }
-      };
     }
-    const online = () => { clearTimeout(retry); retry = undefined; void flush(); };
-    window.addEventListener("online", online);
-    const beforeUnload = (e: BeforeUnloadEvent) => {
-      if (queued.length || inFlight) { e.preventDefault(); e.returnValue = ""; }
+    const unsubscribers: (() => void)[] = [];
+    const refreshMetadata = () => {
+      void queryClient.invalidateQueries({ queryKey: [`/api/notebooks/${id}`] });
+      void queryClient.invalidateQueries({ queryKey: ["/api/notebooks"] });
     };
-    window.addEventListener("beforeunload", beforeUnload);
+    if (connection) {
+      const { room, provider } = connection;
+      provider.on("status", refreshStatus);
+      provider.on("sync", refreshStatus);
+      unsubscribers.push(() => { provider.off("status", refreshStatus); provider.off("sync", refreshStatus); });
+      unsubscribers.push(room.subscribe("status", refreshStatus));
+      unsubscribers.push(room.subscribe("lost-connection", event => {
+        if (event === "lost") setError("Connection interrupted. Your changes will sync when the connection recovers.");
+        if (event === "restored") { refreshStatus(); refreshMetadata(); }
+      }));
+      unsubscribers.push(room.subscribe("error", event => {
+        setError(event.message);
+        if (event.code === 4001 || event.code === 4005 || event.code === 4006) {
+          terminalFailure = true; readyRef.current = false; setPeers([]); room.disconnect();
+        }
+        setStatus("error");
+      }));
+      unsubscribers.push(room.subscribe("others", others => {
+        setPeers(others.map(peer => ({
+          clientId: peer.presence.clientId || String(peer.connectionId),
+          userId: peer.id, name: peer.info?.name || "Member", color: peer.info?.color || "#3a7661",
+          x: peer.presence.x ?? undefined, y: peer.presence.y ?? undefined,
+          pageId: peer.presence.pageId, selection: peer.presence.selection,
+        })));
+      }));
+      unsubscribers.push(room.subscribe("event", ({ event }) => {
+        refreshMetadata();
+        if (event.type === "removed") {
+          terminalFailure = true; readyRef.current = false; room.disconnect();
+          setPeers([]); setStatus("error"); setError("This notebook was deleted or your access was removed.");
+        }
+      }));
+      room.connect();
+      refreshStatus();
+    }
+    const checkpoints = demo ? undefined : setInterval(() => void checkpoint(), 10_000);
+    const metadataPoll = demo ? undefined : setInterval(refreshMetadata, 30_000);
+    const hide = () => { if (document.visibilityState === "hidden") void checkpoint(true); };
+    window.addEventListener("pagehide", hide);
+    document.addEventListener("visibilitychange", hide);
     return () => {
-      if (!demo && !readonlyRef.current && queued.length && readyRef.current) {
-        // Route changes can unmount the editor before the 40 ms batch flush.
-        // Keep that last update alive instead of silently dropping it.
-        const pending = encodeUpdate(Y.mergeUpdates(queued));
-        void fetch(`${api}/notebooks/${encodeURIComponent(id)}/updates`, {
-          method: "POST", credentials: "include", keepalive: pending.length < 60_000,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ update: pending, clientId }),
-        }).catch(() => {});
-      }
+      void checkpoint(true);
       stopped = true;
-      clearTimeout(retry); clearTimeout(batching); stream?.close();
-      clearTimeout(presenceTimer.current);
+      clearInterval(checkpoints); clearInterval(metadataPoll);
+      unsubscribers.forEach(unsubscribe => unsubscribe());
       doc.off("update", update);
       undoManager.off("stack-item-added", rerender);
       undoManager.off("stack-item-popped", rerender);
       undoManager.off("stack-cleared", rerender);
-      window.removeEventListener("online", online);
-      window.removeEventListener("beforeunload", beforeUnload);
+      window.removeEventListener("pagehide", hide);
+      document.removeEventListener("visibilitychange", hide);
+      if (connection) {
+        // Give pending edits an opportunity to be acknowledged on route change.
+        // Offline support also retains them in IndexedDB for the next visit.
+        if (connection.provider.getStatus() === "synchronized") connection.leave();
+        else {
+          const finish = () => { clearTimeout(timeout); connection.provider.off("status", done); connection.leave(); };
+          const done = () => { if (connection.provider.getStatus() === "synchronized") finish(); };
+          const timeout = setTimeout(finish, 30_000);
+          connection.provider.on("status", done);
+        }
+      }
     };
-  }, [doc, demo, id, clientId, undoManager, queryClient, projectionCache]);
+  }, [doc, demo, id, connection, undoManager, queryClient, projectionCache]);
 
   const transact = useCallback((fn: () => void) => {
     if (readonlyRef.current || !readyRef.current) return;
@@ -360,37 +347,11 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
     undoManager.stopCapturing();
   }, [transact, patchElement, undoManager]);
   const setPresence = useCallback((p: { x: number; y: number; pageId: string | null }) => {
-    presencePending.current = { ...presencePending.current, ...p };
-    if (demo) return;
-    const send = () => {
-      presenceTimer.current = undefined;
-      presenceTime.current = Date.now();
-      void fetch(`${api}/notebooks/${encodeURIComponent(id)}/presence`, {
-        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientId, ...presencePending.current }),
-      }).catch(() => {});
-    };
-    const delay = Math.max(0, 60 - (Date.now() - presenceTime.current));
-    if (presenceTimer.current) clearTimeout(presenceTimer.current);
-    if (delay === 0) send();
-    else presenceTimer.current = setTimeout(send, delay);
-  }, [demo, id, clientId]);
+    connection?.room.updatePresence(p);
+  }, [connection]);
   const setSelectionPresence = useCallback((selection: PeerSelection | null) => {
-    presencePending.current = { ...presencePending.current, selection };
-    if (demo) return;
-    const send = () => {
-      presenceTimer.current = undefined;
-      presenceTime.current = Date.now();
-      void fetch(`${api}/notebooks/${encodeURIComponent(id)}/presence`, {
-        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientId, ...presencePending.current }),
-      }).catch(() => {});
-    };
-    const delay = Math.max(0, 60 - (Date.now() - presenceTime.current));
-    if (presenceTimer.current) clearTimeout(presenceTimer.current);
-    if (delay === 0) send();
-    else presenceTimer.current = setTimeout(send, delay);
-  }, [demo, id, clientId]);
+    connection?.room.updatePresence({ selection });
+  }, [connection]);
   const elements = useMemo(() => projectElements(doc, projectionCache), [doc, version, projectionCache]);
   const pages = useMemo(() => doc.getArray<ComataPage>("pages").toArray(), [doc, version]);
   return {

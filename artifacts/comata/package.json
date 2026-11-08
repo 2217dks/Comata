@@ -79,6 +79,8 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@liveblocks/client": "^3.25.0",
+    "@liveblocks/yjs": "^3.25.0",
     "@replit/vite-plugin-cartographer": "catalog:",
     "@replit/vite-plugin-dev-banner": "catalog:",
     "@replit/vite-plugin-runtime-error-modal": "catalog:",

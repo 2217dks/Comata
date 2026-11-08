@@ -5,6 +5,10 @@
  * Comata notebook API
  * OpenAPI spec version: 1.0.0
  */
+export interface CollaborationToken {
+  token: string;
+}
+
 export interface HealthStatus {
   status: string;
 }

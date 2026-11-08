@@ -13,6 +13,7 @@ import { loadDoc, loadDocFromStore, membership, newDoc, notebookResponse, persis
 import { broadcast, sendEvent, subscribe, updatePresence, notifyMetadata, isRealtimeReady } from "../lib/realtime";
 import { LimitError, MAX_DOCUMENT_BYTES, ValidationError } from "../lib/document-validation";
 import { claimLimit } from "../lib/shared-limits";
+import { broadcastNotebookMetadata, deleteNotebookRoom, liveblocks, notebookRoomId } from "../lib/liveblocks";
 
 const router: IRouter = Router();
 router.use(["/profile", "/notebooks", "/join"], requireMember);
@@ -71,11 +72,15 @@ router.patch("/notebooks/:id", async (req, res): Promise<void> => {
     updatedAt: new Date(),
   }).where(eq(notebooksTable.id, id)).returning(notebookMetaColumns);
   await notifyMetadata(id);
+  await broadcastNotebookMetadata(id);
   res.json(UpdateNotebookResponse.parse(notebookResponse({ notebook: n, role: entry.role })));
 });
 router.delete("/notebooks/:id", async (req, res): Promise<void> => {
   const id = String(req.params.id);
   await membership(id, userId(req), true, true);
+  // Delete the realtime room before the database record so connected clients
+  // lose access and the service does not retain deleted notebook content.
+  await deleteNotebookRoom(id);
   await db.delete(notebooksTable).where(eq(notebooksTable.id, id));
   await notifyMetadata(id, "removed");
   res.sendStatus(204);

@@ -8,6 +8,28 @@
 import * as zod from 'zod';
 
 
+/**
+ * Checks Clerk membership, migrates the stored Yjs state idempotently, and authorizes exactly one private Liveblocks room.
+ */
+export const AuthorizeCollaborationParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const AuthorizeCollaborationResponse = zod.object({
+  "token": zod.string()
+})
+
+
+/**
+ * Fetches the authoritative Liveblocks Yjs state and merges a validated checkpoint into the application database. Editors only.
+ */
+export const CheckpointCollaborationParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const CheckpointCollaborationResponse = zod.void()
+
+
 export const HealthCheckResponse = zod.object({
   "status": zod.string()
 })
