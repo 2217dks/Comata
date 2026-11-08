@@ -725,7 +725,7 @@ return customFetch<SyncResult>(getSyncNotebookUrl(id),
 
 export const getSyncNotebookMutationKey = () => ['syncNotebook'] as const;
 
-export const getSyncNotebookMutationOptions = <TError = ErrorType<unknown>,
+export const getSyncNotebookMutationOptions = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof syncNotebook>>, TError,SyncNotebookMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof syncNotebook>>, TError,SyncNotebookMutationVariables, TContext> => {
 
@@ -754,10 +754,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type SyncNotebookMutationResult = NonNullable<Awaited<ReturnType<typeof syncNotebook>>>
     export type SyncNotebookMutationBody = BodyType<DocUpdate>
-    export type SyncNotebookMutationError = ErrorType<unknown>
+    export type SyncNotebookMutationError = ErrorType<void>
     export type SyncNotebookMutationVariables = {id: string;data: BodyType<DocUpdate>}
 
-    export const useSyncNotebook = <TError = ErrorType<unknown>,
+    export const useSyncNotebook = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof syncNotebook>>, TError,SyncNotebookMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof syncNotebook>>,
@@ -798,7 +798,7 @@ export const getStreamNotebookQueryKey = (id: string,) => {
     }
 
 
-export const getStreamNotebookQueryOptions = <TData = Awaited<ReturnType<typeof streamNotebook>>, TError = ErrorType<unknown>>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNotebook>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+export const getStreamNotebookQueryOptions = <TData = Awaited<ReturnType<typeof streamNotebook>>, TError = ErrorType<void>>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNotebook>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -817,10 +817,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type StreamNotebookQueryResult = NonNullable<Awaited<ReturnType<typeof streamNotebook>>>
-export type StreamNotebookQueryError = ErrorType<unknown>
+export type StreamNotebookQueryError = ErrorType<void>
 
 
-export function useStreamNotebook<TData = Awaited<ReturnType<typeof streamNotebook>>, TError = ErrorType<unknown>>(
+export function useStreamNotebook<TData = Awaited<ReturnType<typeof streamNotebook>>, TError = ErrorType<void>>(
  id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNotebook>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof streamNotebook>>,
@@ -830,7 +830,7 @@ export function useStreamNotebook<TData = Awaited<ReturnType<typeof streamNotebo
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useStreamNotebook<TData = Awaited<ReturnType<typeof streamNotebook>>, TError = ErrorType<unknown>>(
+export function useStreamNotebook<TData = Awaited<ReturnType<typeof streamNotebook>>, TError = ErrorType<void>>(
  id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNotebook>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof streamNotebook>>,
@@ -840,12 +840,12 @@ export function useStreamNotebook<TData = Awaited<ReturnType<typeof streamNotebo
       >, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useStreamNotebook<TData = Awaited<ReturnType<typeof streamNotebook>>, TError = ErrorType<unknown>>(
+export function useStreamNotebook<TData = Awaited<ReturnType<typeof streamNotebook>>, TError = ErrorType<void>>(
  id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNotebook>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 
-export function useStreamNotebook<TData = Awaited<ReturnType<typeof streamNotebook>>, TError = ErrorType<unknown>>(
+export function useStreamNotebook<TData = Awaited<ReturnType<typeof streamNotebook>>, TError = ErrorType<void>>(
  id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof streamNotebook>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
@@ -1162,7 +1162,7 @@ return customFetch<RunResult>(getRunCodeUrl(),
 
 export const getRunCodeMutationKey = () => ['runCode'] as const;
 
-export const getRunCodeMutationOptions = <TError = ErrorType<unknown>,
+export const getRunCodeMutationOptions = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runCode>>, TError,RunCodeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof runCode>>, TError,RunCodeMutationVariables, TContext> => {
 
@@ -1191,10 +1191,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type RunCodeMutationResult = NonNullable<Awaited<ReturnType<typeof runCode>>>
     export type RunCodeMutationBody = BodyType<RunInput>
-    export type RunCodeMutationError = ErrorType<unknown>
+    export type RunCodeMutationError = ErrorType<void>
     export type RunCodeMutationVariables = {data: BodyType<RunInput>}
 
-    export const useRunCode = <TError = ErrorType<unknown>,
+    export const useRunCode = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runCode>>, TError,RunCodeMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof runCode>>,
@@ -1244,7 +1244,7 @@ return customFetch<GeneratedElement>(getGenerateElementUrl(),
 
 export const getGenerateElementMutationKey = () => ['generateElement'] as const;
 
-export const getGenerateElementMutationOptions = <TError = ErrorType<unknown>,
+export const getGenerateElementMutationOptions = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateElement>>, TError,GenerateElementMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof generateElement>>, TError,GenerateElementMutationVariables, TContext> => {
 
@@ -1273,10 +1273,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type GenerateElementMutationResult = NonNullable<Awaited<ReturnType<typeof generateElement>>>
     export type GenerateElementMutationBody = BodyType<GenerationInput>
-    export type GenerateElementMutationError = ErrorType<unknown>
+    export type GenerateElementMutationError = ErrorType<void>
     export type GenerateElementMutationVariables = {data: BodyType<GenerationInput>}
 
-    export const useGenerateElement = <TError = ErrorType<unknown>,
+    export const useGenerateElement = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateElement>>, TError,GenerateElementMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof generateElement>>,

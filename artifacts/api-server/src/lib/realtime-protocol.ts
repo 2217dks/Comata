@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 export const instanceId = randomUUID();
 export type NotebookNotice =
+  | { id: string; event: "presence"; userId: string; clientId: string }
   | { id: string; event: "update"; seq: number; origin: string; clientId: string }
   | { id: string; event: "metadata" | "removed"; origin: string };
 export function noticeForUpdate(id: string, seq: number, clientId: string): NotebookNotice {

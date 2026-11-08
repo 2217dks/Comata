@@ -129,7 +129,11 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
         });
         if (!response.ok) {
           const body = await response.json().catch(() => ({}));
-          throw Object.assign(new Error(body.error || "Unable to save notebook"), { terminal: [400, 401, 403, 404, 413].includes(response.status) });
+          const retryAfter = Number(response.headers.get("Retry-After") || body.retryAfter || 0);
+          throw Object.assign(new Error(body.error || "Unable to save notebook"), {
+            terminal: [400, 401, 403, 404, 413].includes(response.status),
+            retryAfterMs: Number.isFinite(retryAfter) ? Math.max(0, Math.min(3600, retryAfter)) * 1000 : 0,
+          });
         }
         retryDelay = 1000;
         if (!stopped) { setStatus("saved"); setError(null); }
@@ -140,7 +144,7 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
           setError(err.message || "Connection lost. Changes are waiting to save.");
           terminalFailure = Boolean(err.terminal);
           if (!terminalFailure) {
-            retry = setTimeout(() => { retry = undefined; void flush(); }, retryDelay);
+            retry = setTimeout(() => { retry = undefined; void flush(); }, Math.max(retryDelay, err.retryAfterMs || 0));
             retryDelay = Math.min(30_000, retryDelay * 2);
           }
         }
@@ -198,13 +202,21 @@ export function useNotebookDoc(id: string, options: { demo?: boolean; readOnly?:
         const all: Peer[] = JSON.parse(event.data);
         setPeers(all.filter(p => p.clientId !== clientId));
       }) as EventListener);
+      stream.addEventListener("peer", ((event: MessageEvent) => {
+        const delta: { userId: string; clientId: string; peer: Peer | null } = JSON.parse(event.data);
+        if (delta.clientId === clientId) return;
+        setPeers(current => {
+          const rest = current.filter(p => p.userId !== delta.userId || p.clientId !== delta.clientId);
+          return delta.peer ? [...rest, delta.peer] : rest;
+        });
+      }) as EventListener);
       stream.addEventListener("metadata", (() => {
         void queryClient.invalidateQueries({ queryKey: [`/api/notebooks/${id}`] });
         void queryClient.invalidateQueries({ queryKey: ["/api/notebooks"] });
       }) as EventListener);
       stream.addEventListener("removed", (() => {
         terminalFailure = true; readyRef.current = false;
-        stream?.close(); setStatus("error"); setError("This notebook was deleted or your access was removed.");
+        stream?.close(); setPeers([]); setStatus("error"); setError("This notebook was deleted or your access was removed.");
       }) as EventListener);
       stream.addEventListener("reconnect", (() => { rollingReconnect = true; }) as EventListener);
       stream.onerror = () => {

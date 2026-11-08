@@ -151,12 +151,10 @@ were used, and authenticated deletion/list checks confirmed cleanup.
 
 ## Remaining attachment scope
 
-Phases 1–4 are implemented, with verification and explicit browser coverage
+Phases 1–5 are implemented, with verification and explicit browser coverage
 limits documented above.
 
-- Phase 5: shared presence/rate limits/in-flight locks and multi-instance QA.
-  Backpressure, periodic membership checks and graceful stream rollover were
-  included with Phase 1, but do not constitute completed Phase 5.
+- Phase 5 verification and its test boundaries are recorded below.
 - Phase 6: configuration/admin-secret cleanup, build/dependency/SEO cleanup,
   infrastructure documentation, aligned limits and image magic-byte checks.
 - Phase 7: allocation-free math sampling and throttled geometry/slider work.
@@ -168,3 +166,75 @@ The remaining acceptance matrix should include OS-native IME input, code-range
 decoration visibility, pointer split resizing/restoration at multiple scales,
 and viewer/present focus guards. Do not report the full collaboration or
 security acceptance matrix as complete.
+
+## Phase 5: shared collaboration coordination
+
+- Autoscale remains supported. PostgreSQL holds ephemeral presence and account
+  limits; no single-server deployment restriction or production migration script
+  was added. Only the two additive development tables were pushed.
+- Presence has a 30-second TTL and a 10-second socket-owned renewal. Queries
+  exclude expired rows immediately; a 10-second cleanup sweep sends departures.
+  Initial streams receive one peer array; subsequent `peer` events contain only
+  `{ userId, clientId, peer }`, with `peer: null` for departures. Cursor POSTs
+  can land on any instance. Updates/departures and their notifications commit
+  atomically. NOTIFY contains identifiers, not peer payloads.
+- Connection tokens fence disconnect cleanup and renewal, so an old socket
+  cannot remove a reconnected tab. Eight presence rows per notebook/account are
+  admitted across servers; evicted sockets stop at their next renewal. Cursor
+  updates are shared-store throttled to 35 ms, and notification reads coalesce
+  bursts instead of accumulating one promise per movement.
+- Sliding quotas are account-wide across notebooks and instances: five runs per
+  minute, 20 generations per hour, and 1,800 update requests per minute. Update
+  quota allows the editor's 40-ms batching plus bursts. Saves retain their queued
+  changes on 429 and honor Retry-After. Authorization and existing document row
+  locks remain in place.
+- Run and AI scopes each have one shared, token-fenced lease per account. Run
+  discovery reserves without consuming quota when offline. Lease durations are
+  60 seconds for runs (5-second discovery / 25-second execution deadline), and
+  180 seconds for AI (120-second shared generation deadline). Abandoned leases
+  expire; a stale finally cannot release a newer lease. Idle quota rows are
+  pruned after two hours.
+- Existing SSE backpressure, 30-second membership checks and graceful rollover
+  remain. Presence renewal also rejects removed members. Notebook deletion sends
+  `removed` to all instances. A listener failure requests client rehydration,
+  because PostgreSQL notifications are not durable. New streams are rejected
+  with 503 until LISTEN is ready, including initial startup and recovery gaps.
+  Failed LISTEN attempts release their acquired connections.
+
+### Verification
+
+- `pnpm run typecheck`: passed.
+- `pnpm --filter @workspace/api-spec run codegen`: passed after documenting
+  peer deltas and shared limit responses.
+- `COMATA_DB_TEST=1 pnpm test`: passed, including previous persistence, geometry,
+  text binding and validation regressions.
+- The new opt-in collaboration integration test starts two independent Node API
+  processes, each loading the real Express application and its own PostgreSQL
+  notification listener. Anonymous notebook requests return 401 on both, and
+  cross-origin writes return 403.
+- Its IPC fixture driver invokes the same membership, subscription, presence and
+  quota modules used by the routes. Verified: initial peers across instances;
+  single-peer cursor/page/selection deltas when a POST reaches the other worker;
+  one winner among 12 simultaneous run claims; AI lease exclusion; five-run and
+  20-generation shared quotas; shared update limit and rolling-window recovery;
+  offline quota preservation; expired-lease recovery and stale-release fencing;
+  eight-tab shared admission; replacement-client disconnect fencing; 30-second
+  presence expiry and departure; cross-instance notebook deletion.
+- Removing a live fixture membership emitted `removed` and closed its stream at
+  the next 10-second renewal, within the required 60 seconds.
+- Deterministic response doubles simulate `write() === false`: the stream closes
+  on its first buffered write and receives no further writes during 100 local
+  broadcasts. This checks the application bound, not OS socket-buffer behavior
+  or a production memory/load benchmark.
+- Only uniquely named development fixtures are created, then deleted. No runner
+  or AI provider requests are made. This is not an authenticated two-browser UI
+  test or an HTTP-level success-path provider test; the signed-in peer display
+  and provider UI were not browser-verified in this phase.
+- Startup/recovery regression: both fixture APIs now start HTTP before LISTEN,
+  matching production. One worker holds LISTEN behind a test gate; stream
+  admission is rejected while another worker saves. After the gate opens, a new
+  subscription's snapshot contains that save. The test then disconnects the
+  listener, injects one failed LISTEN retry and verifies connection release,
+  rejects gap subscriptions, saves through the other worker during the gap,
+  and verifies the recovered snapshot plus subsequent live cross-process
+  updates. Fault injection exists only in the test driver.

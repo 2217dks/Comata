@@ -1,4 +1,4 @@
-import { pgTable, text, boolean, timestamp, integer, primaryKey, bigserial, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, boolean, timestamp, integer, primaryKey, bigserial, uniqueIndex, index, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -62,3 +62,22 @@ export const notebookAssetsTable = pgTable("comata_notebook_assets", {
 });
 export const insertNotebookSchema = createInsertSchema(notebooksTable).omit({ createdAt: true, updatedAt: true });
 export type InsertNotebook = z.infer<typeof insertNotebookSchema>;
+
+// Ephemeral shared coordination, never document state or execution inputs.
+export const presenceTable = pgTable("comata_presence", {
+  notebookId: text("notebook_id").notNull().references(() => notebooksTable.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  clientId: text("client_id").notNull(),
+  connectionId: text("connection_id").notNull(),
+  peer: jsonb("peer").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [primaryKey({ columns: [t.notebookId, t.userId, t.clientId] }), index("comata_presence_expiry").on(t.updatedAt)]);
+
+export const limitsTable = pgTable("comata_limits", {
+  scope: text("scope").notNull(),
+  userId: text("user_id").notNull(),
+  attempts: jsonb("attempts").$type<number[]>().notNull().default([]),
+  leaseToken: text("lease_token"),
+  leaseUntil: timestamp("lease_until", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [primaryKey({ columns: [t.scope, t.userId] }), index("comata_limits_expiry").on(t.updatedAt)]);

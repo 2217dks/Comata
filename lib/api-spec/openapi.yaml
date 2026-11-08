@@ -92,6 +92,12 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SyncResult" }
+        "429":
+          description: Shared account limit of 1800 update requests per rolling minute. Unsaved updates should be retained and retried.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds until the oldest request leaves the rolling window.
   /notebooks/{id}/events:
     get:
       operationId: streamNotebook
@@ -99,10 +105,20 @@ paths:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
         "200":
-          description: Cookie-authenticated SSE stream; snapshot, update, presence and metadata events
+          description: >-
+            Cookie-authenticated SSE stream. snapshot and update carry Yjs bytes.
+            presence is an initial peer array. peer is a single delta
+            {userId, clientId, peer}, with peer null for departures.
+            metadata invalidates notebook metadata; removed terminates access;
+            reconnect requests normal rehydration. Presence is shared across servers
+            with a 30-second TTL. clientId identifies the tab.
           content:
             text/event-stream:
               schema: { type: string }
+        "503":
+          description: Database notification listener is not ready. Reconnect for a fresh snapshot.
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds before reconnecting. }
   /notebooks/{id}/presence:
     post:
       operationId: sendPresence
@@ -152,6 +168,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RunResult" }
+        "409": { description: An account-wide run lease is already in flight on any server. }
+        "429":
+          description: Shared limit of five runs per rolling minute.
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds until quota is available. }
   /ai/generate:
     post:
       operationId: generateElement
@@ -166,6 +187,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/GeneratedElement" }
+        "409": { description: An account-wide generation lease is already in flight on any server. }
+        "429":
+          description: Shared limit of 20 generations per rolling hour.
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds until quota is available. }
   /ai/library:
     get:
       operationId: listGeneratedElements

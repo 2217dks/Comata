@@ -10,8 +10,9 @@ import {
 import * as Y from "yjs";
 import { identity, requireMember, userId } from "../lib/auth";
 import { loadDoc, loadDocFromStore, membership, newDoc, notebookResponse, persistUpdate, validateDoc } from "../lib/notebooks";
-import { broadcast, sendEvent, subscribe, updatePresence, notifyMetadata } from "../lib/realtime";
+import { broadcast, sendEvent, subscribe, updatePresence, notifyMetadata, isRealtimeReady } from "../lib/realtime";
 import { LimitError, MAX_DOCUMENT_BYTES, ValidationError } from "../lib/document-validation";
+import { claimLimit } from "../lib/shared-limits";
 
 const router: IRouter = Router();
 router.use(["/profile", "/notebooks", "/join"], requireMember);
@@ -82,6 +83,8 @@ router.delete("/notebooks/:id", async (req, res): Promise<void> => {
 router.post("/notebooks/:id/updates", async (req, res): Promise<void> => {
   const id = String(req.params.id);
   const input = SyncNotebookBody.parse(req.body);
+  await membership(id, userId(req), true);
+  await claimLimit("update", userId(req));
   const bytes = Buffer.from(input.update, "base64");
   const saved = await persistUpdate(id, userId(req), bytes, input.clientId);
   // Fast path for this process; Postgres NOTIFY also reaches other processes.
@@ -93,6 +96,9 @@ router.get("/notebooks/:id/events", async (req, res): Promise<void> => {
   await membership(id, userId(req));
   const who = await identity(req);
   const clientId = typeof req.query.clientId === "string" ? req.query.clientId.slice(0, 100) : randomUUID();
+  if (!isRealtimeReady()) {
+    res.set("Retry-After", "2").status(503).json({ error: "Collaboration is reconnecting. Please retry shortly." }); return;
+  }
   res.set({
     "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform",
     "Connection": "keep-alive", "X-Accel-Buffering": "no",
@@ -100,7 +106,10 @@ router.get("/notebooks/:id/events", async (req, res): Promise<void> => {
   res.flushHeaders();
   const colors = ["#3a7661", "#ce7452", "#7472b4", "#ba7f22", "#4d87ab"];
   const color = colors[Array.from(who.id).reduce((s, c) => s + c.charCodeAt(0), 0) % colors.length];
-  const unsubscribe = subscribe(id, res, { clientId, userId: who.id, name: who.name, color });
+  let unsubscribe: () => void;
+  try { unsubscribe = await subscribe(id, res, { clientId, userId: who.id, name: who.name, color }); }
+  catch { res.end(); return; }
+  if (res.destroyed || res.writableEnded) { unsubscribe(); return; }
   // Subscribe before reading the final snapshot so a write between membership
   // lookup and stream setup cannot be missed.
   try {
@@ -121,24 +130,21 @@ router.get("/notebooks/:id/events", async (req, res): Promise<void> => {
     });
   }, 30_000);
   const lifetime = setTimeout(() => { sendEvent(res, "reconnect", {}); res.end(); }, 60 * 60_000);
-  res.on("close", () => { clearInterval(keepAlive); clearInterval(recheck); clearTimeout(lifetime); unsubscribe(); });
+  const cleanup = () => { clearInterval(keepAlive); clearInterval(recheck); clearTimeout(lifetime); unsubscribe(); };
+  res.on("close", cleanup);
+  if (res.destroyed || res.writableEnded) cleanup();
 });
-const presenceLimits = new Map<string, number>();
 router.post("/notebooks/:id/presence", async (req, res): Promise<void> => {
   const id = String(req.params.id);
   const uid = userId(req);
   const input = SendPresenceBody.parse(req.body);
-  const key = `${id}:${uid}:${input.clientId}`;
-  if ((presenceLimits.get(key) || 0) + 35 > Date.now()) { res.sendStatus(204); return; }
-  presenceLimits.set(key, Date.now());
-  if (presenceLimits.size > 5000) for (const [k, t] of presenceLimits) if (t < Date.now() - 60_000) presenceLimits.delete(k);
   await membership(id, uid);
   const presence: { x?: number; y?: number; pageId?: string | null; selection?: { elementId: string; anchor: number; head: number; kind: "text" | "code" } | null } = {};
   if (input.x !== undefined) presence.x = input.x;
   if (input.y !== undefined) presence.y = input.y;
   if (input.pageId !== undefined) presence.pageId = input.pageId;
   if (input.selection !== undefined) presence.selection = input.selection;
-  updatePresence(id, uid, input.clientId, presence);
+  await updatePresence(id, uid, input.clientId, presence);
   res.sendStatus(204);
 });
 router.post("/join", async (req, res): Promise<void> => {

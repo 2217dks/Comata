@@ -7,6 +7,7 @@ import { clerkMiddleware } from "@clerk/express";
 import { publishableKeyFromHost } from "@clerk/shared/keys";
 import { CLERK_PROXY_PATH, clerkProxyMiddleware, getClerkProxyHost } from "./middlewares/clerkProxyMiddleware";
 import { ZodError } from "zod";
+import { SharedLimitError } from "./lib/shared-limits";
 
 const app: Express = express();
 
@@ -56,6 +57,11 @@ app.use((req, res, next) => {
 app.use("/api", router);
 app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
   if (res.headersSent) { res.end(); return; }
+  if (err instanceof SharedLimitError) {
+    if (err.retryAfter) res.set("Retry-After", String(err.retryAfter));
+    res.status(err.status).json({ error: err.message, ...(err.retryAfter ? { retryAfter: err.retryAfter } : {}) });
+    return;
+  }
   if (err instanceof ZodError || err?.name === "ZodError") {
     res.status(400).json({ error: "The request contains invalid fields.", details: err.issues?.map((i: any) => ({ path: i.path, message: i.message })) });
     return;

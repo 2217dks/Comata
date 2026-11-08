@@ -1,3 +1,5 @@
 - [Widget verification](widget-verification.md) — provider success and frame load do not prove widget rendering or controls work; legacy WebGL can delay snapshots.
 - [Gemini configuration](gemini-configuration.md) — model-family changes can reject old thinking settings with a generic provider 400; verify a real request.
 - [Browser test dropdown rewriting](browser-test-dropdowns.md) — inspect external bb-customSelect wrappers before treating React removeChild errors as application bugs.
+- [Collaboration deployment constraint](collaboration-deployment.md) — autoscale must remain supported; a single-server deployment is not an acceptable shortcut.
+- [OpenAPI parameter generation](openapi-parameter-generation.md) — mixing path and query parameters can collide in the generated Zod/type barrel.

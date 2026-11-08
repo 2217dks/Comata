@@ -6,11 +6,10 @@ import { GenerateElementBody, GrantAiAccessBody, GenerateElementResponse, ListGe
 import { identity, requireMember, userId } from "../lib/auth";
 import { membership } from "../lib/notebooks";
 import { generateWidget } from "../lib/generation";
+import { claimLimit, releaseLimit } from "../lib/shared-limits";
 
 const router: IRouter = Router();
 router.use("/ai", requireMember);
-const locks = new Set<string>();
-const generationRate = new Map<string, number[]>();
 router.get("/ai/library", async (req, res): Promise<void> => {
   const rows = await db.select().from(generatedElementsTable).where(eq(generatedElementsTable.userId, userId(req))).orderBy(desc(generatedElementsTable.createdAt)).limit(300);
   res.json(ListGeneratedElementsResponse.parse(rows.map(r => ({ ...r, createdAt: r.createdAt.toISOString() }))));
@@ -21,14 +20,7 @@ router.post("/ai/generate", async (req, res): Promise<void> => {
   await membership(input.notebookId, who.id, true);
   const [access] = await db.select().from(aiAccessTable).where(eq(aiAccessTable.email, who.email));
   if (!access && !who.isAdmin) { res.status(403).json({ error: "AI Create is restricted. Ask the administrator to grant your email access." }); return; }
-  if (locks.has(who.id)) { res.status(409).json({ error: "Wait for your current element to finish generating." }); return; }
-  const recent = (generationRate.get(who.id) || []).filter(t => t > Date.now() - 3600_000);
-  if (recent.length >= 20) {
-    const retryAfter = Math.ceil((recent[0] + 3600_000 - Date.now()) / 1000);
-    res.set("Retry-After", String(retryAfter)).status(429).json({ error: "AI Create is limited to 20 generations per hour.", retryAfter }); return;
-  }
-  locks.add(who.id);
-  recent.push(Date.now()); generationRate.set(who.id, recent);
+  const lease = await claimLimit("ai", who.id);
   try {
     const generated = await generateWidget(input.prompt, input.previousHtml, input);
     const [record] = await db.insert(generatedElementsTable).values({
@@ -40,7 +32,7 @@ router.post("/ai/generate", async (req, res): Promise<void> => {
     // No SDK error objects are logged: those can include request headers.
     req.log.warn("AI generation did not complete");
     res.status(err.status || 502).json({ error: err.status ? err.message : "AI generation failed. Check the Gemini key's access and quota, then retry." });
-  } finally { locks.delete(who.id); }
+  } finally { await releaseLimit("ai", who.id, lease); }
 });
 router.get("/ai/access", async (req, res): Promise<void> => {
   const who = await identity(req);
