@@ -10,8 +10,15 @@ checked-in container or VM manifests:
   Comata frontend at `/`.
 - `artifacts/api-server/.replit-artifact/artifact.toml` builds and runs the API
   service under `/api`.
-- PostgreSQL stores notebook metadata and shared collaboration coordination.
-  App Storage holds private image objects.
+- Development uses Replit-managed PostgreSQL. The published API uses Supabase
+  PostgreSQL through its shared Session pooler; Replit remains the app host.
+- App Storage continues to hold private image objects.
+
+The API selects its database with `COMATA_DATABASE_PROVIDER`. Development
+defaults to `replit` and uses `DATABASE_URL`; the production API artifact sets
+`supabase` and requires the `SUPABASE_DATABASE_URL` Replit Secret. That secret
+must be configured for the published environment as well as development.
+Never put the connection string in source control or frontend variables.
 
 Autoscale is intentional. Presence, rate limits, and in-flight leases use shared
 PostgreSQL state; do not replace them with process-local state or require a
@@ -28,15 +35,32 @@ API checks the actual object size, SHA-256, and PNG/JPEG/WebP/GIF signature on a
 verification request and again before serving it; declared MIME types alone
 are not trusted. Objects are capped at 10 MiB.
 
-## Required managed configuration
+## Required configuration
 
 Configure `ADMIN_EMAILS` as a Replit Secret in the deployment environment. It
 is a comma-separated allowlist and must not be committed or exposed to browser
 code. See `.env.example` for the intentionally empty local template.
 
-Clerk keys, database access, and App Storage settings are provisioned by their
-managed services. The API also requires a trusted external runner for code
-execution. Do not add an unsandboxed local execution fallback.
+Configure `SUPABASE_DATABASE_URL` as a server-side secret using Supabase's
+shared Session pooler URI. It supports the persistent `LISTEN/NOTIFY` connection
+used for collaboration and is reachable from IPv4-only environments. Do not use
+the Transaction pooler for this API. Local schema changes continue to use the
+development database; production schema changes must be applied explicitly to
+Supabase with:
+
+```sh
+DATABASE_URL="$SUPABASE_DATABASE_URL" pnpm --filter @workspace/db run push
+```
+
+Replit Publish does not apply schema changes to Supabase. Clerk keys and App
+Storage settings continue to be provisioned by their managed services. The API
+also requires a trusted external runner for code execution. Do not add an
+unsandboxed local execution fallback.
+
+All Comata tables in Supabase have row-level security enabled and grant no
+access to the `anon` or `authenticated` roles. The API connects with the
+server-side database role and does not use Supabase's browser Data API. Preserve
+these restrictions when adding or changing tables.
 
 ## Local validation
 

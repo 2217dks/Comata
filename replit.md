@@ -8,7 +8,9 @@ A collaborative STEM teaching notebook: infinite canvases and presentation pages
 - `pnpm --filter @workspace/api-server run dev` — shared API, through its managed workflow.
 - `pnpm run typecheck` — full workspace TypeScript check.
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate hooks and API validation.
-- `pnpm --filter @workspace/db run push` — development schema changes only. Publish handles the managed production schema.
+- `pnpm --filter @workspace/db run push` — development schema changes only.
+  Supabase production schema changes must be applied explicitly; Replit Publish
+  does not migrate that external database.
 
 ## Product sources and precedence
 
@@ -19,14 +21,14 @@ The later user correction list in `attached_assets/Pasted-1-Canvas-Interactions-
 The newer `attached_assets/Improvements-and-fixes_1794076598346.md` requires phased changes with verification between phases. Its gesture rule overrides the original live-geometry syncing rule: drag/resize/rotate/endpoint previews are local; commit once on release.
 In particular: no frames, no follow mode, presentation uses separate 1920×1080 page coordinate spaces, and present playback is local. Stdin and run results are private and ephemeral, not shared, stored, or exported.
 
-The user approved adapting the services to this environment rather than keeping the original Supabase/Liveblocks/Better-Auth topology. This is an architecture adaptation, not permission to reduce the specified notebook behavior.
+The user approved adapting the services to this environment rather than keeping the original Supabase/Liveblocks/Better-Auth topology. The user later chose Supabase for the production PostgreSQL database while keeping the app hosted on Replit. This is not permission to reduce the specified notebook behavior.
 
 ## Stack & boundaries
 
 - React + Vite frontend at `artifacts/comata`.
 - Express API at `artifacts/api-server`, mounted at `/api`.
 - Clerk handles identity and browser-cookie authentication; no local password/session implementation.
-- Managed PostgreSQL + Drizzle hold notebook metadata, membership, allowlist, generated-library rows, asset metadata, and opaque base64 Yjs checkpoints plus ordered deltas. Never model element geometry in SQL.
+- Development uses Replit-managed PostgreSQL; the published API uses Supabase PostgreSQL through the shared Session pooler, selected by `COMATA_DATABASE_PROVIDER`. Drizzle holds notebook metadata, membership, allowlist, generated-library rows, asset metadata, and opaque base64 Yjs checkpoints plus ordered deltas. Never model element geometry in SQL.
 - Yjs is element/page state truth. Authenticated SSE receives updates/presence; POST merges changes. Postgres row locks serialize saves. Read the checkpoint AND delta tail for complete document state. LISTEN/NOTIFY sends origin/sequence notices; document updates must not emit metadata or duplicate same-instance broadcasts.
 - App Storage holds image bytes; database rows contain notebook-scoped content hashes and object paths. Upload directly to signed URLs, not through the API.
 - CodeMirror handles source editing; math.js/KaTeX/Canvas2D/three.js handle mathematics.
@@ -36,6 +38,10 @@ The user approved adapting the services to this environment rather than keeping 
 ## Configuration
 
 - Auth keys and storage settings are provisioned by their managed services.
+- `SUPABASE_DATABASE_URL` is a server-only secret. Production selects it only
+  when `COMATA_DATABASE_PROVIDER=supabase`; development defaults to Replit's
+  `DATABASE_URL`. Use Supabase Session pooler mode because the API holds a
+  PostgreSQL `LISTEN/NOTIFY` connection.
 - `GEMINI_API_KEY` is a server-only user-provided secret for AI Create.
 - `ADMIN_EMAILS` is an owner-configured comma-separated deployment secret. Never hardcode personal email addresses or grant the first random registrant admin access. Admins may manage the deny-by-default AI allowlist.
 - `RUNNER_DOMAIN` points to the trusted external Piston host (bare domain, HTTPS URL, or `/api/v2` base URL). `RUNNER_TOKEN` is sent server-side as `X-Runner-Token` on discovery and execution requests; never expose it to the browser. `PISTON_RUNNER_URL` remains a legacy fallback. There is deliberately no unsandboxed local execution fallback.
