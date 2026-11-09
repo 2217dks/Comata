@@ -466,3 +466,6 @@ body::after {
 .cl-formFieldInput::placeholder { color: hsl(222 14% 52%); opacity: 1; }
 .cl-formButtonPrimary:hover { filter: brightness(1.06); }
 .cl-footerActionLink:hover { text-decoration: underline; }
+
+/* Liveblocks injects this free-plan badge after the room connects. */
+#liveblocks-badge { display: none !important; }
