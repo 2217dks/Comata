@@ -6,3 +6,4 @@
 - [Validated Replit config edits](replit-config-validation.md) — reserved `.replit` changes require the validated replace callback, not direct edits.
 - [Liveblocks collaboration boundary](liveblocks-collaboration.md) — active Yjs sync and presence use private Liveblocks rooms; PostgreSQL retains metadata and validated checkpoints.
 - [Supabase environment isolation](supabase-environments.md) — keep preview rows in `comata_dev` and production rows in `public` within the single Supabase project.
+- [PDF.js v6 worker setup](pdfjs-worker-setup.md) — browser PDF rasterization needs both local parser and renderer workers; verify both after dependency or bundler changes.

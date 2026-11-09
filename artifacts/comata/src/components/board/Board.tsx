@@ -2,8 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ChevronLeft, ChevronRight, X, MousePointer2, PenLine, Highlighter, Minus, Plus, Maximize } from 'lucide-react';
 import { generateElement, getListGeneratedElementsQueryKey, type GeneratedElement, type Profile } from '@workspace/api-client-react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ComataElement, useNotebookDoc } from '@/lib/notebook';
+import { elementMap, type ComataElement, type ComataPage, useNotebookDoc } from '@/lib/notebook';
 import { uploadImage } from '@/lib/uploads';
+import type { PdfImportProgress } from '@/lib/pdf-import';
+import { canvasPdfPageBox, presentationPdfPageBox } from '@/lib/pdf-layout';
 import {
   PAGE_W, PAGE_H, aabbOf, bboxOf, boxesTouch, canRotate, defaultInkFor, hitTest, inkPath, isDarkSurface, isLine,
   lassoHits, pointInBox, pointsBounds, rotatePt, screenToWorld, surfaceColor, unionBox, worldToScreen,
@@ -96,6 +98,7 @@ export function Board(props: BoardProps) {
   const [menu, setMenu] = useState<{ x: number; y: number; onElement: boolean } | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState<{ fileName: string; detail: PdfImportProgress | null } | null>(null);
   const [presentTool, setPresentTool] = useState<'interact' | 'pen' | 'highlighter'>('interact');
   const [vp, setVp] = useState({ w: 1000, h: 700 });
   useEffect(() => {
@@ -271,9 +274,14 @@ export function Board(props: BoardProps) {
   };
   const selBox = (): Box | null => unionBox(selRef.current.map((id) => byIdRef.current.get(id)).filter(Boolean).map((e) => aabbOf(e!)));
 
-  const makeShell = (k: ComataElement['kind'], box: Box, payload: Record<string, unknown>): ComataElement => ({
-    id: crypto.randomUUID(), kind: k, x: box.x, y: box.y, w: box.w, h: box.h, rotation: 0, z: maxZ() + 1,
-    pageId: isDeck ? pageId : null, payload,
+  const makeShell = (
+    k: ComataElement['kind'],
+    box: Box,
+    payload: Record<string, unknown>,
+    options: { pageId?: string | null; z?: number } = {},
+  ): ComataElement => ({
+    id: crypto.randomUUID(), kind: k, x: box.x, y: box.y, w: box.w, h: box.h, rotation: 0, z: options.z ?? maxZ() + 1,
+    pageId: isDeck ? options.pageId ?? pageId : null, payload,
   });
 
   const commitCreated = (el: ComataElement, opts: { edit?: boolean; enter?: boolean } = {}) => {
@@ -422,6 +430,71 @@ export function Board(props: BoardProps) {
     } catch (err) {
       t.dismiss();
       toast({ title: 'Upload failed', description: errorMessage(err), variant: 'destructive' });
+    }
+  };
+
+  const importPdfFile = async (file: File) => {
+    if (demo || !canEdit) {
+      toast({ title: 'PDF import needs an editable notebook', description: 'Sign in as an owner or editor to import PDF pages.' });
+      return;
+    }
+    if (pdfProgress) return;
+
+    setPdfProgress({ fileName: file.name, detail: null });
+    try {
+      const { processPdfFile } = await import('@/lib/pdf-import');
+      const uploaded: Array<{ pageNumber: number; pageWidth: number; pageHeight: number; src: string; assetHash: string }> = [];
+      await processPdfFile(file, async (page) => {
+        const asset = await uploadImage(page.file, notebookId);
+        uploaded.push({
+          pageNumber: page.pageNumber,
+          pageWidth: page.pageWidth,
+          pageHeight: page.pageHeight,
+          src: asset.src,
+          assetHash: asset.assetHash,
+        });
+      }, (detail) => setPdfProgress({ fileName: file.name, detail }));
+
+      const originCenter = viewportCenterWorld();
+      const canvasOrigin = { x: originCenter.x - PAGE_W / 2, y: originCenter.y - PAGE_H / 2 };
+      const pages: ComataPage[] = isDeck
+        ? uploaded.map(() => ({ id: crypto.randomUUID(), background: '#ffffff' }))
+        : [];
+      const elements = uploaded.map((page, index) => {
+        const box = isDeck
+          ? presentationPdfPageBox(page.pageWidth, page.pageHeight)
+          : canvasPdfPageBox(index, canvasOrigin, page.pageWidth, page.pageHeight);
+        return makeShell('image', box, { src: page.src, assetHash: page.assetHash, caption: '' }, {
+          pageId: isDeck ? pages[index].id : undefined,
+          z: maxZ() + index + 1,
+        });
+      });
+      if (!elements.length) throw new Error('This PDF did not contain any pages.');
+
+      nb.beginGesture();
+      try {
+        nb.transact(() => {
+          if (pages.length) nb.doc.getArray<ComataPage>('pages').push(pages);
+          const elementStore = nb.doc.getMap('elements');
+          elements.forEach((element) => elementStore.set(element.id, elementMap(element)));
+        });
+      } finally {
+        nb.endGesture();
+      }
+
+      if (isDeck) setPageId(pages[0].id);
+      setSelected([elements[0].id]);
+      setToolState('select');
+      toast({
+        title: 'PDF imported',
+        description: isDeck
+          ? `Added ${elements.length} PDF page${elements.length === 1 ? '' : 's'} as presentation slides.`
+          : `Added ${elements.length} PDF page${elements.length === 1 ? '' : 's'} to the canvas.`,
+      });
+    } catch (err) {
+      toast({ title: 'PDF import failed', description: errorMessage(err), variant: 'destructive' });
+    } finally {
+      setPdfProgress(null);
     }
   };
 
@@ -1213,8 +1286,20 @@ export function Board(props: BoardProps) {
                 onImage={() => (demo ? toast({ title: 'Images need an account', description: 'Sign in to upload images to your own notebooks.' }) : fileRef.current?.click())}
                 onGenerate={() => setGenOpen(true)}
                 undo={nb.undo} redo={nb.redo} canUndo={nb.canUndo} canRedo={nb.canRedo}
-                imageNote={demo ? 'Image (sign in to upload)' : null}
+                imageNote={demo ? 'Image or PDF (sign in to upload)' : null}
+                imageDisabled={!!pdfProgress}
               />
+            </div>
+          )}
+          {pdfProgress && (
+            <div data-chrome role="status" aria-live="polite" className="pointer-events-none absolute bottom-[4.5rem] left-1/2 z-20 flex max-w-[min(92vw,30rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-[#1d2638]/10 bg-[#fbf6ea]/95 px-3 py-2 text-xs text-[#1d2638] shadow-lg">
+              <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[#1d2638]/20 border-t-[#ec5a3b]" />
+              <span className="truncate">{pdfProgress.fileName}</span>
+              <span className="shrink-0 text-[#1d2638]/60">
+                {pdfProgress.detail
+                  ? `${pdfProgress.detail.phase === 'rendering' ? 'Rendering' : 'Uploading'} ${pdfProgress.detail.pageNumber}/${pdfProgress.detail.totalPages}`
+                  : 'Preparing PDF…'}
+              </span>
             </div>
           )}
           {!canEdit && (
@@ -1238,8 +1323,14 @@ export function Board(props: BoardProps) {
           )}
         </div>
       </div>
-      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden"
-        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void insertImageFile(f); }} data-testid="input-image-file" />
+      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf" className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          if (f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')) void importPdfFile(f);
+          else void insertImageFile(f);
+        }} data-testid="input-image-file" />
       <GenerateDialog open={genOpen} onOpenChange={setGenOpen} demo={demo} canGenerate={!!profile?.canGenerate} onGenerate={startGeneration} onSpawn={spawnFromLibrary} />
     </BoardContext.Provider>
   );

@@ -21,6 +21,7 @@ type Props = {
   canUndo: boolean;
   canRedo: boolean;
   imageNote?: string | null;
+  imageDisabled?: boolean;
 };
 
 function DockButton({ active, label, kbd, onClick, children, testId, disabled }: {
@@ -93,7 +94,7 @@ export function Dock(p: Props) {
       <Sep />
       <DockButton label="Code" active={p.tool === 'code'} onClick={() => p.setTool('code')} testId="tool-code"><Code2 className="h-[18px] w-[18px]" /></DockButton>
       <DockButton label="Math graph" active={p.tool === 'math'} onClick={() => p.setTool('math')} testId="tool-math"><FunctionSquare className="h-[18px] w-[18px]" /></DockButton>
-      <DockButton label={p.imageNote ?? 'Image'} onClick={p.onImage} testId="tool-image"><ImagePlus className="h-[18px] w-[18px]" /></DockButton>
+      <DockButton label={p.imageNote ?? (p.imageDisabled ? 'Importing PDF…' : 'Image or PDF')} onClick={p.onImage} disabled={p.imageDisabled} testId="tool-image"><ImagePlus className="h-[18px] w-[18px]" /></DockButton>
       <DockButton label="AI widget" onClick={p.onGenerate} testId="tool-generate"><Sparkles className="h-[18px] w-[18px] text-[#ec5a3b]" /></DockButton>
       <Sep />
       <DockButton label="Undo" kbd="Ctrl Z" onClick={p.undo} disabled={!p.canUndo} testId="button-undo"><Undo2 className="h-[18px] w-[18px]" /></DockButton>
