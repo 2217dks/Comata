@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { Link } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
-import { ShieldAlert, ShieldCheck, Trash2, UserPlus, ArrowLeft } from 'lucide-react';
+import { ShieldAlert, ShieldCheck, Trash2, UserPlus, ArrowLeft, Globe2 } from 'lucide-react';
 import {
   useGetProfile, useListAiAccess, useGrantAiAccess, useRevokeAiAccess, getGetProfileQueryKey, getListAiAccessQueryKey,
+  useGetAiAccessSettings, useUpdateAiAccessSettings, getGetAiAccessSettingsQueryKey,
 } from '@workspace/api-client-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Wordmark } from '@/components/brand';
@@ -18,10 +19,25 @@ export default function AiAdminPage() {
   const profile = useGetProfile({ query: { queryKey: getGetProfileQueryKey(), retry: false } });
   const isAdmin = !!profile.data?.isAdmin;
   const list = useListAiAccess({ query: { enabled: isAdmin, queryKey: getListAiAccessQueryKey() } });
+  const settings = useGetAiAccessSettings({ query: { enabled: isAdmin, queryKey: getGetAiAccessSettingsQueryKey(), retry: false } });
   const [email, setEmail] = useState('');
-  const invalidate = () => { qc.invalidateQueries({ queryKey: getListAiAccessQueryKey() }); qc.invalidateQueries({ queryKey: getGetProfileQueryKey() }); };
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: getListAiAccessQueryKey() });
+    qc.invalidateQueries({ queryKey: getGetAiAccessSettingsQueryKey() });
+    qc.invalidateQueries({ queryKey: getGetProfileQueryKey() });
+  };
   const grant = useGrantAiAccess({ mutation: { onSuccess: () => { setEmail(''); invalidate(); toast({ title: 'Access granted' }); }, onError: (e) => toast({ title: 'Could not grant access', description: errorMessage(e), variant: 'destructive' }) } });
   const revoke = useRevokeAiAccess({ mutation: { onSuccess: () => { invalidate(); toast({ title: 'Access revoked' }); }, onError: (e) => toast({ title: 'Could not revoke', description: errorMessage(e), variant: 'destructive' }) } });
+  const updateSettings = useUpdateAiAccessSettings({
+    mutation: {
+      onSuccess: (data) => {
+        qc.setQueryData(getGetAiAccessSettingsQueryKey(), data);
+        qc.invalidateQueries({ queryKey: getGetProfileQueryKey() });
+        toast({ title: data.allowEveryone ? 'Generation opened to everyone' : 'Generation restricted to admins and allowlisted users' });
+      },
+      onError: (e) => toast({ title: 'Could not update AI access', description: errorMessage(e), variant: 'destructive' }),
+    },
+  });
 
   return (
     <div className="graph-paper min-h-[100dvh]">
@@ -54,6 +70,40 @@ export default function AiAdminPage() {
           </div>
         ) : (
           <div className="mt-8 space-y-6">
+            <section className="flex items-center gap-4 rounded-2xl border border-[#1d2638]/10 bg-[#fbf6ea] p-5" aria-labelledby="ai-global-access-title">
+              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#ec5a3b]/10 text-[#ec5a3b]">
+                <Globe2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 id="ai-global-access-title" className="font-semibold">Allow generation for everyone</h2>
+                <p className="mt-1 text-sm text-[#1d2638]/65">
+                  When on, every signed-in user can generate custom elements. AI calls use your configured model account; the per-account rate limit still applies.
+                </p>
+                <p className="mt-2 text-xs font-medium text-[#1d2638]/60" aria-live="polite">
+                  {settings.data
+                    ? settings.data.allowEveryone ? 'On — all signed-in users have access.' : 'Off — admins and allowlisted users have access.'
+                    : settings.isError ? 'Could not load this setting.' : 'Loading access setting…'}
+                </p>
+                {settings.isError && (
+                  <button type="button" onClick={() => settings.refetch()} className="mt-1 text-xs font-semibold text-[#c13a20] underline">
+                    Retry
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Allow custom element generation for everyone"
+                aria-checked={settings.data?.allowEveryone ?? false}
+                aria-busy={updateSettings.isPending}
+                disabled={!settings.data || updateSettings.isPending}
+                onClick={() => updateSettings.mutate({ data: { allowEveryone: !settings.data?.allowEveryone } })}
+                className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${settings.data?.allowEveryone ? 'bg-[#ec5a3b]' : 'bg-[#1d2638]/20'}`}
+                data-testid="switch-ai-access-everyone"
+              >
+                <span className={`absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${settings.data?.allowEveryone ? 'translate-x-5' : ''}`} />
+              </button>
+            </section>
             <form onSubmit={(e) => { e.preventDefault(); const v = email.trim().toLowerCase(); if (/^\S+@\S+\.\S+$/.test(v)) grant.mutate({ data: { email: v } }); else toast({ title: 'Enter a valid email', variant: 'destructive' }); }}
               className="flex gap-2 rounded-2xl border border-[#1d2638]/10 bg-[#fbf6ea] p-2">
               <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="teacher@school.edu" className="flex-1 bg-transparent px-2 outline-none" data-testid="input-grant-email" />

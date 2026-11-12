@@ -247,6 +247,11 @@ export interface AccessEntry {
   createdAt: string;
 }
 
+export interface AiAccessSettings {
+  /** Allow custom element generation for every signed-in user. */
+  allowEveryone: boolean;
+}
+
 export type UploadUrlRequestContentType = typeof UploadUrlRequestContentType[keyof typeof UploadUrlRequestContentType];
 
 

@@ -334,6 +334,20 @@ export const RevokeAiAccessParams = zod.object({
 export const RevokeAiAccessResponse = zod.void()
 
 
+export const GetAiAccessSettingsResponse = zod.object({
+  "allowEveryone": zod.boolean().describe('Allow custom element generation for every signed-in user.')
+})
+
+
+export const UpdateAiAccessSettingsBody = zod.object({
+  "allowEveryone": zod.boolean().describe('Allow custom element generation for every signed-in user.')
+})
+
+export const UpdateAiAccessSettingsResponse = zod.object({
+  "allowEveryone": zod.boolean().describe('Allow custom element generation for every signed-in user.')
+})
+
+
 
 export const requestUploadUrlBodySizeMax = 10485760;
 

@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import { desc, eq } from "drizzle-orm";
-import { db, aiAccessTable, generatedElementsTable } from "@workspace/db";
-import { GenerateElementBody, GrantAiAccessBody, GenerateElementResponse, ListGeneratedElementsResponse } from "@workspace/api-zod";
+import { db, aiAccessTable, aiSettingsTable, generatedElementsTable } from "@workspace/db";
+import {
+  GenerateElementBody, GrantAiAccessBody, UpdateAiAccessSettingsBody,
+  GenerateElementResponse, ListGeneratedElementsResponse, GetAiAccessSettingsResponse, UpdateAiAccessSettingsResponse,
+} from "@workspace/api-zod";
 import { identity, requireMember, userId } from "../lib/auth";
 import { membership } from "../lib/notebooks";
 import { generateWidget } from "../lib/generation";
 import { claimLimit, releaseLimit } from "../lib/shared-limits";
+import { canGenerateCustomElements } from "../lib/ai-access";
 
 const router: IRouter = Router();
 router.use("/ai", requireMember);
@@ -14,12 +18,36 @@ router.get("/ai/library", async (req, res): Promise<void> => {
   const rows = await db.select().from(generatedElementsTable).where(eq(generatedElementsTable.userId, userId(req))).orderBy(desc(generatedElementsTable.createdAt)).limit(300);
   res.json(ListGeneratedElementsResponse.parse(rows.map(r => ({ ...r, createdAt: r.createdAt.toISOString() }))));
 });
+router.get("/ai/settings", async (req, res): Promise<void> => {
+  const who = await identity(req);
+  if (!who.isAdmin) { res.status(403).json({ error: "Only the configured AI administrator can manage access." }); return; }
+  const [settings] = await db.select().from(aiSettingsTable).where(eq(aiSettingsTable.id, "global"));
+  res.json(GetAiAccessSettingsResponse.parse({ allowEveryone: settings?.allowEveryone ?? false }));
+});
+router.patch("/ai/settings", async (req, res): Promise<void> => {
+  const who = await identity(req);
+  if (!who.isAdmin) { res.status(403).json({ error: "Only the configured AI administrator can manage access." }); return; }
+  const input = UpdateAiAccessSettingsBody.parse(req.body);
+  const [settings] = await db.insert(aiSettingsTable)
+    .values({ id: "global", allowEveryone: input.allowEveryone })
+    .onConflictDoUpdate({
+      target: aiSettingsTable.id,
+      set: { allowEveryone: input.allowEveryone, updatedAt: new Date() },
+    })
+    .returning({ allowEveryone: aiSettingsTable.allowEveryone });
+  res.json(UpdateAiAccessSettingsResponse.parse(settings));
+});
 router.post("/ai/generate", async (req, res): Promise<void> => {
   const input = GenerateElementBody.parse(req.body);
   const who = await identity(req);
   await membership(input.notebookId, who.id, true);
-  const [access] = await db.select().from(aiAccessTable).where(eq(aiAccessTable.email, who.email));
-  if (!access && !who.isAdmin) { res.status(403).json({ error: "AI Create is restricted. Ask the administrator to grant your email access." }); return; }
+  const [[access], [settings]] = await Promise.all([
+    db.select().from(aiAccessTable).where(eq(aiAccessTable.email, who.email)),
+    db.select().from(aiSettingsTable).where(eq(aiSettingsTable.id, "global")),
+  ]);
+  if (!canGenerateCustomElements(who.isAdmin, !!access, settings?.allowEveryone ?? false)) {
+    res.status(403).json({ error: "AI Create is restricted. Ask the administrator to grant your email access." }); return;
+  }
   const lease = await claimLimit("ai", who.id);
   try {
     const generated = await generateWidget(input.prompt, input.previousHtml, input);

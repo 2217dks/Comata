@@ -8,6 +8,7 @@
 
 export * from './accessEntry';
 export * from './accessInput';
+export * from './aiAccessSettings';
 export * from './collaborationToken';
 export * from './docUpdate';
 export * from './generatedElement';

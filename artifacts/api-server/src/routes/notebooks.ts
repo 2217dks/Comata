@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import { and, desc, eq } from "drizzle-orm";
-import { db, notebookMembersTable, notebooksTable, notebookMetaColumns, aiAccessTable } from "@workspace/db";
+import { db, notebookMembersTable, notebooksTable, notebookMetaColumns, aiAccessTable, aiSettingsTable } from "@workspace/db";
 import {
   CreateNotebookBody, CreateNotebookResponse, GetNotebookResponse, ListNotebooksResponse,
   UpdateNotebookBody, UpdateNotebookResponse, JoinNotebookBody, GetProfileResponse,
@@ -11,13 +11,20 @@ import { identity, requireMember, userId } from "../lib/auth";
 import { loadDoc, membership, newDoc, notebookResponse, validateDoc } from "../lib/notebooks";
 import { LimitError, MAX_DOCUMENT_BYTES, ValidationError } from "../lib/document-validation";
 import { broadcastNotebookMetadata, deleteNotebookRoom } from "../lib/liveblocks";
+import { canGenerateCustomElements } from "../lib/ai-access";
 
 const router: IRouter = Router();
 router.use(["/profile", "/notebooks", "/join"], requireMember);
 router.get("/profile", async (req, res): Promise<void> => {
   const who = await identity(req);
-  const [access] = await db.select().from(aiAccessTable).where(eq(aiAccessTable.email, who.email));
-  res.json(GetProfileResponse.parse({ ...who, canGenerate: who.isAdmin || !!access }));
+  const [[access], [settings]] = await Promise.all([
+    db.select().from(aiAccessTable).where(eq(aiAccessTable.email, who.email)),
+    db.select().from(aiSettingsTable).where(eq(aiSettingsTable.id, "global")),
+  ]);
+  res.json(GetProfileResponse.parse({
+    ...who,
+    canGenerate: canGenerateCustomElements(who.isAdmin, !!access, settings?.allowEveryone ?? false),
+  }));
 });
 router.get("/notebooks", async (req, res): Promise<void> => {
   const entries = await db.select({ notebook: notebookMetaColumns, role: notebookMembersTable.role })

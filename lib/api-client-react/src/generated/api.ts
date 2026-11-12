@@ -27,6 +27,7 @@ import type {
 import type {
   AccessEntry,
   AccessInput,
+  AiAccessSettings,
   CollaborationToken,
   DocUpdate,
   GeneratedElement,
@@ -1768,6 +1769,183 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getRevokeAiAccessMutationOptions(options), queryClient);
+    }
+
+export const getGetAiAccessSettingsUrl = () => {
+
+
+
+
+  return `/api/ai/settings`
+}
+
+export const getAiAccessSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<AiAccessSettings> => {
+
+  return customFetch<AiAccessSettings>(getGetAiAccessSettingsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAiAccessSettingsQueryKey = () => {
+    return [
+    `/api/ai/settings`
+    ] as const;
+    }
+
+
+export const getGetAiAccessSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getAiAccessSettings>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiAccessSettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAiAccessSettingsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAiAccessSettings>>> = ({ signal }) => getAiAccessSettings({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAiAccessSettings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAiAccessSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getAiAccessSettings>>>
+export type GetAiAccessSettingsQueryError = ErrorType<unknown>
+
+
+export function useGetAiAccessSettings<TData = Awaited<ReturnType<typeof getAiAccessSettings>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiAccessSettings>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAiAccessSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getAiAccessSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAiAccessSettings<TData = Awaited<ReturnType<typeof getAiAccessSettings>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiAccessSettings>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAiAccessSettings>>,
+          TError,
+          Awaited<ReturnType<typeof getAiAccessSettings>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAiAccessSettings<TData = Awaited<ReturnType<typeof getAiAccessSettings>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiAccessSettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetAiAccessSettings<TData = Awaited<ReturnType<typeof getAiAccessSettings>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiAccessSettings>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAiAccessSettingsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateAiAccessSettingsUrl = () => {
+
+
+
+
+  return `/api/ai/settings`
+}
+
+export const updateAiAccessSettings = async (aiAccessSettings: AiAccessSettings, options?: Parameters<typeof customFetch>[1]): Promise<AiAccessSettings> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<AiAccessSettings>(getUpdateAiAccessSettingsUrl(),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(aiAccessSettings)
+  }
+);}
+
+
+
+
+
+export const getUpdateAiAccessSettingsMutationKey = () => ['updateAiAccessSettings'] as const;
+
+export const getUpdateAiAccessSettingsMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAiAccessSettings>>, TError,UpdateAiAccessSettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateAiAccessSettings>>, TError,UpdateAiAccessSettingsMutationVariables, TContext> => {
+
+const mutationKey = getUpdateAiAccessSettingsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAiAccessSettings>>, UpdateAiAccessSettingsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateAiAccessSettings(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAiAccessSettingsMutationResult = NonNullable<Awaited<ReturnType<typeof updateAiAccessSettings>>>
+    export type UpdateAiAccessSettingsMutationBody = BodyType<AiAccessSettings>
+    export type UpdateAiAccessSettingsMutationError = ErrorType<unknown>
+    export type UpdateAiAccessSettingsMutationVariables = {data: BodyType<AiAccessSettings>}
+
+    export const useUpdateAiAccessSettings = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAiAccessSettings>>, TError,UpdateAiAccessSettingsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateAiAccessSettings>>,
+        TError,
+        UpdateAiAccessSettingsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateAiAccessSettingsMutationOptions(options), queryClient);
     }
 
 export const getRequestUploadUrlUrl = () => {

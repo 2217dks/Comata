@@ -256,6 +256,28 @@ paths:
         - { name: email, in: path, required: true, schema: { type: string } }
       responses:
         "204": { description: Revoked }
+  /ai/settings:
+    get:
+      operationId: getAiAccessSettings
+      responses:
+        "200":
+          description: Admin-only global AI generation setting
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiAccessSettings" }
+    patch:
+      operationId: updateAiAccessSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AiAccessSettings" }
+      responses:
+        "200":
+          description: Updated global AI generation setting
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiAccessSettings" }
   /storage/uploads/request-url:
     post:
       operationId: requestUploadUrl
@@ -430,6 +452,11 @@ components:
       properties:
         email: { type: string }
         createdAt: { type: string }
+    AiAccessSettings:
+      type: object
+      required: [allowEveryone]
+      properties:
+        allowEveryone: { type: boolean, description: Allow custom element generation for every signed-in user. }
     UploadUrlRequest:
       type: object
       required: [name, size, contentType, notebookId, hash]
