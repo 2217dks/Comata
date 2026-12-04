@@ -17,6 +17,8 @@ const basePath = process.env.BASE_PATH ?? '/';
 
 export default defineConfig({
   base: basePath,
+  // Keep one .env at the repository root for local development.
+  envDir: path.resolve(import.meta.dirname, '..', '..'),
   plugins: [
     {
       name: 'comata-inline-widget-toolkit',

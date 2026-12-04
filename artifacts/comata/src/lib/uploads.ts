@@ -12,7 +12,7 @@ export async function uploadImage(file: File, notebookId: string): Promise<{ src
     notebookId, hash: assetHash, name: file.name, size: file.size,
     contentType: file.type as "image/png" | "image/jpeg" | "image/webp" | "image/gif",
   });
-  const response = await fetch(signed.uploadURL, { method: "PUT", body: file, headers: { "Content-Type": file.type } });
+  const response = await fetch(signed.uploadURL, { method: "PUT", body: file, headers: { "Content-Type": file.type, "x-upsert": "true" } });
   if (!response.ok) throw new Error("The image could not be uploaded. Please try again.");
   const verified = await fetch(`${base}/api/storage${signed.objectPath}`, { method: "HEAD" });
   if (!verified.ok) throw new Error("The uploaded file is not a valid PNG, JPEG, WebP, or GIF image, or its size/hash did not match.");

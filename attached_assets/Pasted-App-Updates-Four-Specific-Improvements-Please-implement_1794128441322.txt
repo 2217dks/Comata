@@ -1,0 +1,121 @@
+App Updates – Four Specific Improvements
+
+Please implement the following four updates to the existing application. The app is already working well, so these should be treated as targeted improvements rather than a redesign or major refactoring.
+
+Important: Preserve the existing UI, design, features, workflows, and functionality. Do not change anything unrelated to the tasks below. First inspect the existing codebase and understand the current implementation before making changes.
+
+1. Remove the Liveblocks Watermark
+Remove the Liveblocks watermark/logo currently appearing in the corner of the application.
+Ensure it is completely hidden or removed from the production application UI.
+Do not affect Liveblocks' underlying collaboration functionality.
+Real-time collaboration must continue working exactly as before.
+2. Fix Real-Time Collaboration for Equation Editing
+
+Currently, equations inside the Math element are synchronized in real time when a new Math equation is added, but changes are not synchronized when an existing equation is edited.
+
+Please fix this inconsistency.
+
+Expected behavior:
+
+When a user creates a new Math equation in math element, it should synchronize with other collaborators in real time (existing behavior).
+When a user selects an existing Math element and edits its equation, those changes must also synchronize with all other collaborators in real time.
+Other collaborators should see equation edits without needing to refresh the page.
+Ensure that editing an equation updates the shared collaborative state, not just the local UI state.
+Avoid duplicate updates, synchronization loops, or unnecessary re-renders.
+
+Please investigate the existing Liveblocks synchronization logic and ensure both equation creation and equation editing use the correct collaborative update mechanism.
+
+3. Move All Database Operations and Database Compute to Supabase
+
+I want to simplify the infrastructure architecture.
+
+The final architecture should be:
+
+Replit: Backend/server hosting only.
+Supabase: All database storage, database operations, and database-side compute.
+
+Please review the entire codebase and migrate all database-related functionality to Supabase.
+
+This includes:
+
+All database tables and persistent data.
+Database reads and queries.
+Database writes, updates, and deletes.
+Database relationships and joins.
+Database-side functions and compute.
+Database triggers and scheduled database operations, where applicable.
+Database migrations and schema management.
+Any existing database-dependent background operations.
+
+Important requirements:
+
+Replit should only host the application's backend/server logic.
+No database should be hosted or maintained on Replit.
+All persistent database operations must go through Supabase.
+Use Supabase securely, with appropriate authentication, authorization, and Row Level Security (RLS) policies.
+Never expose the Supabase service-role key or other privileged credentials to the frontend.
+Preserve all existing application functionality and data relationships.
+Migrate existing data safely without losing records.
+Update environment variables and configuration appropriately.
+Remove obsolete database dependencies and configurations once migration is verified.
+
+Do not unnecessarily move application server logic to Supabase. Replit should continue handling the backend responsibilities, while Supabase handles all database-related responsibilities.
+
+Before finishing: Verify that the application works correctly using the new architecture and that no old database connections or database operations remain on Replit.
+
+4. Add Two-Finger Pan and Pinch-to-Zoom for Touchscreens
+
+The application already works very well on touchscreen devices. However, one important interaction is missing: I cannot pan around the canvas/slides using touch gestures.
+
+Please add proper two-finger touch navigation.
+
+Required behavior:
+
+A. Two-finger pinch-to-zoom
+
+When the user places two fingers on the canvas and moves them closer together or farther apart, the canvas should zoom out or zoom in accordingly.
+Zoom should be smooth and responsive.
+Ideally, zoom should be centered around the midpoint between the two fingers, so the content stays naturally positioned during the gesture.
+
+B. Two-finger pan
+
+When the user places two fingers on the canvas and moves both fingers in the same direction, the canvas/slides should pan in that direction.
+Panning should feel natural, smooth, and responsive.
+The user should be able to move around the canvas freely without accidentally selecting or moving individual elements.
+
+C. Important: Must also work in Draw Mode
+
+This is particularly important.
+
+Even when Draw Mode is enabled:
+
+One-finger gestures should continue working exactly as they currently do for drawing.
+Two-finger pinch gestures must zoom the canvas.
+Two-finger movement must pan the canvas.
+Two-finger gestures must never create drawing strokes or accidentally modify existing content.
+
+In other words, two-finger gestures must take priority for canvas navigation, regardless of whether the application is in normal mode or Draw Mode.
+
+D. Preserve existing interactions
+
+Do not break existing one-finger touch interactions.
+Do not change drawing behavior.
+Do not change selection, dragging, resizing, or editing behavior.
+Do not affect mouse and trackpad interactions on desktop.
+Preserve existing zoom limits and canvas behavior wherever possible.
+Ensure touch gestures do not accidentally trigger browser scrolling, text selection, or unwanted touch actions over the canvas.
+
+Implement this using the application's existing canvas and viewport architecture rather than introducing a separate navigation system.
+
+Final Testing and Requirements
+
+After implementing all four updates:
+
+Test each feature independently.
+Test real-time equation editing with at least two collaborators.
+Verify that all database operations use Supabase.
+Test two-finger pan and pinch-to-zoom in both normal mode and Draw Mode.
+Verify existing desktop and touchscreen functionality remains intact.
+Check for console errors, synchronization issues, and unexpected UI changes.
+
+Most importantly: Do not redesign, restructure, or unnecessarily refactor the application. Make only the changes required to implement these four tasks. Preserve everything that is already working perfectly.

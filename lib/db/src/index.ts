@@ -12,8 +12,13 @@ if (!connectionString) {
 }
 
 // Limit search_path to the selected schema so missing development tables can
-// never resolve to production's public tables.
-export const pool = new Pool({ connectionString, options: `-c search_path=${databaseSchema}` });
+// never resolve to production's public tables. Serverless platforms need a
+// small pool because every warm function keeps its own connections.
+const configuredMax = Number(process.env.DATABASE_POOL_MAX);
+const max = Number.isInteger(configuredMax) && configuredMax > 0
+  ? configuredMax
+  : (process.env.VERCEL ? 3 : 10);
+export const pool = new Pool({ connectionString, options: `-c search_path=${databaseSchema}`, max });
 export const db = drizzle(pool, { schema });
 
 export * from "./schema";

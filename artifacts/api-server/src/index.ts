@@ -1,3 +1,4 @@
+import "./env";
 import app from "./app";
 import { logger } from "./lib/logger";
 import { pruneLimits } from "./lib/shared-limits";
